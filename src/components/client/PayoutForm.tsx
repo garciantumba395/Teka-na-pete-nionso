@@ -8,9 +8,11 @@ import { FEES, payoutFee } from "@/lib/fees";
 import { formatMoney, parseMoneyInput } from "@/lib/money";
 import type { Currency } from "@/lib/types";
 import { useHydrated } from "./useHydrated";
+import { useI18n } from "@/i18n/client";
 
 export function PayoutForm({ balances, defaultPhone }: { balances: { currency: Currency; availableMinor: number }[]; defaultPhone: string }) {
   const hydrated = useHydrated();
+  const { t, locale } = useI18n();
   const router = useRouter();
   const usable = balances.filter((b) => b.availableMinor > 0);
   const [currency, setCurrency] = useState<Currency>(usable[0]?.currency ?? "USD");
@@ -31,9 +33,9 @@ export function PayoutForm({ balances, defaultPhone }: { balances: { currency: C
     e.preventDefault();
     if (busy) return;
     setError(null);
-    if (!amount) return setError(currency === "CDF" ? "Indique un montant en francs entiers." : "Indique un montant valide (ex. 25,50).");
-    if (amount < min) return setError(`Le minimum de retrait est ${formatMoney(min, currency)}.`);
-    if (amount + fee > available) return setError("Ton solde ne couvre pas ce montant avec les frais de retrait.");
+    if (!amount) return setError(t(currency === "CDF" ? "wallet.err_amount_cdf" : "wallet.err_amount_invalid"));
+    if (amount < min) return setError(t("wallet.err_min", { min: formatMoney(min, currency, locale) }));
+    if (amount + fee > available) return setError(t("wallet.err_balance"));
     setBusy(true);
     try {
       await api("/payouts", { body: { amountMinor: amount, currency, method, msisdn: phone, idempotencyKey: keyRef.current } });
@@ -42,46 +44,46 @@ export function PayoutForm({ balances, defaultPhone }: { balances: { currency: C
       setDone(true);
       router.refresh();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Erreur inattendue.");
+      setError(err instanceof ApiError ? err.message : t("orders.unexpected"));
     } finally {
       setBusy(false);
     }
   }
 
   if (usable.length === 0) {
-    return <p className="muted" style={{ margin: 0 }}>Aucun montant à retirer pour l&apos;instant. Ton solde augmente dès qu&apos;une vente est confirmée.</p>;
+    return <p className="muted" style={{ margin: 0 }}>{t("wallet.none_to_withdraw")}</p>;
   }
 
   return (
     <form className="stack" onSubmit={submit} noValidate>
-      {done && <div className="banner ok" role="status"><div><strong>Retrait demandé</strong>Tu recevras une demande sur ton téléphone dans un instant.</div></div>}
+      {done && <div className="banner ok" role="status"><div><strong>{t("wallet.requested_title")}</strong>{t("wallet.requested_body")}</div></div>}
       {error && <div className="banner danger" role="alert"><div>{error}</div></div>}
       {usable.length > 1 && (
-        <div className="segmented" role="group" aria-label="Devise">
+        <div className="segmented" role="group" aria-label={t("wallet.currency")}>
           {usable.map((b) => <button key={b.currency} type="button" aria-pressed={currency === b.currency} onClick={() => setCurrency(b.currency)}>{b.currency}</button>)}
         </div>
       )}
       <div className="field">
-        <label htmlFor="amount">Montant à retirer ({currency})</label>
+        <label htmlFor="amount">{t("wallet.amount_label", { currency })}</label>
         <input id="amount" className="input tnum" inputMode="decimal" value={amountRaw} onChange={(e) => { setAmountRaw(e.target.value); setDone(false); }} aria-describedby="amount-hint" />
         <span id="amount-hint" className="hint">
-          Disponible : {formatMoney(available, currency)}. Frais de retrait : {formatMoney(fee, currency)}. Minimum : {formatMoney(min, currency)}.
+          {t("wallet.amount_hint", { available: formatMoney(available, currency, locale), fee: formatMoney(fee, currency, locale), min: formatMoney(min, currency, locale) })}
         </span>
       </div>
       <div className="field">
-        <label htmlFor="method">Vers</label>
+        <label htmlFor="method">{t("wallet.to")}</label>
         <select id="method" className="input" value={method} onChange={(e) => setMethod(e.target.value)}>
           {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
         </select>
       </div>
       <div className="field">
-        <label htmlFor="payout-phone">Numéro qui reçoit l&apos;argent</label>
+        <label htmlFor="payout-phone">{t("wallet.phone_label")}</label>
         <div className="phone">
           <span className="prefix" aria-hidden="true">+243</span>
           <input id="payout-phone" className="input tnum" type="tel" inputMode="tel" autoComplete="tel-national" value={phone} onChange={(e) => setPhone(e.target.value)} />
         </div>
       </div>
-      <button className="btn btn-primary btn-lg" type="submit" disabled={busy || !hydrated} aria-busy={busy || undefined}>Retirer{amount ? ` ${formatMoney(amount, currency)}` : ""}</button>
+      <button className="btn btn-primary btn-lg" type="submit" disabled={busy || !hydrated} aria-busy={busy || undefined}>{amount ? t("wallet.withdraw_button_amount", { amount: formatMoney(amount, currency, locale) }) : t("wallet.withdraw_button")}</button>
     </form>
   );
 }
