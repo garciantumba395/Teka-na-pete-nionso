@@ -23,7 +23,7 @@ export async function seedReference(pool: Pool): Promise<void> {
   for (const c of seedCategories()) {
     await pool.query(
       `insert into categories (id, parent_id, slug, name, is_sellable, sort_order) values ($1,$2,$3,$4,$5,$6) on conflict (id) do nothing`,
-      [c.id, c.parentId, c.slug, JSON.stringify({ fr: c.name }), c.isSellable, order++],
+      [c.id, c.parentId, c.slug, JSON.stringify({ ...c.names, fr: c.name }), c.isSellable, order++],
     );
   }
   const settings: Record<string, unknown> = {

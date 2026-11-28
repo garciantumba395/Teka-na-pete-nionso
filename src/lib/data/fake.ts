@@ -631,7 +631,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
 
     // ---- catalogue
     async listCategories() {
-      return categories;
+      return categories.map((c) => ({ ...c, names: { ...(c.names ?? {}) } }));
     },
     async listAreas(parentId) {
       return areas.filter((a) => (parentId === undefined ? true : a.parentId === parentId));
@@ -683,7 +683,8 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       if (!seller) return null;
       const detail: ItemDetail = {
         ...toCard(it, undefined, viewerId), brand: it.brand, sizeLabel: it.sizeLabel, description: it.description, photos: it.photos, condition: it.condition,
-        categoryName: categories.find((c) => c.id === it.categoryId)?.name ?? "", seller: publicProfile(seller), sellerId: it.sellerId,
+        categoryName: categories.find((c) => c.id === it.categoryId)?.name ?? "",
+        categoryNames: { ...(categories.find((c) => c.id === it.categoryId)?.names ?? {}) }, seller: publicProfile(seller), sellerId: it.sellerId,
       };
       return detail;
     },

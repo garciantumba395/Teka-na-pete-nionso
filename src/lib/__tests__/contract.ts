@@ -5,6 +5,8 @@ import { describeNotification } from "../notifications";
 import { AppError, type LedgerEntry, type ProviderEvent } from "../types";
 import { seedId as S } from "../data/ids";
 import type { DataLayer } from "../data/types";
+import { CATEGORY_NAMES } from "../data/seed";
+import { categoryLabel } from "../categories";
 
 /**
  * SUITE DE CONTRAT de DataLayer. Les MÊMES scénarios s'exécutent contre la couche factice (fake.contract.test.ts)
@@ -2862,5 +2864,56 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
       });
     });
     // ---- fin agent H
+
+    // ---- agent P : noms de catégories traduits
+    describe("noms de catégories (agent P)", () => {
+      it("listCategories renvoie names ; le français ne change pas ; repli sur le français quand une langue manque", async () => {
+        const cats = await data.listCategories();
+        const byId = new Map(cats.map((c) => [c.id, c]));
+        const robes = byId.get(S("cat-robes"))!;
+        expect(robes.name).toBe("Robes");
+        expect(robes.names).toEqual({ en: "Dresses", ln: "Robes", sw: "Magauni" });
+        expect(categoryLabel(robes, "fr")).toBe("Robes");
+        expect(categoryLabel(robes, "en")).toBe("Dresses");
+        expect(categoryLabel(robes, "sw")).toBe("Magauni");
+        // « Hauts » : seulement l'anglais ; lingala et swahili retombent sur le français
+        const hauts = byId.get(S("cat-hauts"))!;
+        expect(hauts.name).toBe("Hauts");
+        expect(hauts.names?.ln).toBeUndefined();
+        expect(categoryLabel(hauts, "ln")).toBe("Hauts");
+        expect(categoryLabel(hauts, "sw")).toBe("Hauts");
+        expect(categoryLabel(hauts, "en")).toBe("Tops");
+        // le nom français est la référence : jamais vide, jamais dans names
+        for (const c of cats) {
+          expect(c.name.length).toBeGreaterThan(0);
+          expect((c.names as Record<string, string> | undefined)?.fr).toBeUndefined();
+          expect(c.names?.en).toBeTruthy();
+        }
+        for (const [id, names] of Object.entries(CATEGORY_NAMES)) expect(byId.get(S(id))?.names).toEqual(names);
+      });
+
+      it("modifier la liste renvoyée ne change pas les données (pas de fuite de référence)", async () => {
+        const a = await data.listCategories();
+        const id = a[0].id;
+        a[0].names = { en: "Hacked" };
+        a[0].name = "Hacked";
+        const b = await data.listCategories();
+        expect(b.find((c) => c.id === id)?.name).not.toBe("Hacked");
+        expect(b.find((c) => c.id === id)?.names?.en).not.toBe("Hacked");
+      });
+
+      it("la fiche d'annonce renvoie categoryName (français) et categoryNames", async () => {
+        const it1 = await listing(S("user-marie"));
+        const detail = await data.getItem(it1.id, S("user-marie"));
+        expect(detail?.categoryName).toBe("Robes");
+        expect(detail?.categoryNames).toEqual({ en: "Dresses", ln: "Robes", sw: "Magauni" });
+        const hauts = await listing(S("user-marie"), { categoryId: S("cat-hauts") });
+        const d2 = await data.getItem(hauts.id, S("user-marie"));
+        expect(d2?.categoryName).toBe("Hauts");
+        expect(d2?.categoryNames).toEqual({ en: "Tops" });
+        expect(categoryLabel({ name: d2!.categoryName, names: d2!.categoryNames }, "ln")).toBe("Hauts");
+      });
+    });
+    // ---- fin agent P
   });
 }

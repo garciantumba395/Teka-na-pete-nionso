@@ -70,6 +70,12 @@ const ts = (n: number) => new Date(n);
 const notFound = (what: string) => new AppError("NOT_FOUND", `${what} introuvable.`, 404);
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 const likeEscape = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
+// ---- agent P : noms de catégories (jsonb {fr,en,ln,sw}) ; ne garde que les langues non vides autres que le français
+const pickNames = (v: unknown): NonNullable<Category["names"]> => {
+  const out: NonNullable<Category["names"]> = {};
+  if (v && typeof v === "object") for (const l of ["en", "ln", "sw"] as const) { const t = (v as Record<string, unknown>)[l]; if (typeof t === "string" && t.trim()) out[l] = t; }
+  return out;
+};
 const photoUrl = (path: string) => (path.startsWith("db:") ? `/api/v1/photos/${path.slice(3)}` : path);
 
 // ---- agent B : photos de preuve et de messagerie
@@ -726,8 +732,8 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
 
     // ================================================================ catalogue
     async listCategories() {
-      const r = await pool.query(`select id, parent_id, slug, name->>'fr' as name, is_sellable from categories order by sort_order, slug`);
-      return r.rows.map((x): Category => ({ id: x.id, parentId: x.parent_id, slug: x.slug, name: x.name, isSellable: x.is_sellable }));
+      const r = await pool.query(`select id, parent_id, slug, name->>'fr' as name, name as names, is_sellable from categories order by sort_order, slug`);
+      return r.rows.map((x): Category => ({ id: x.id, parentId: x.parent_id, slug: x.slug, name: x.name, names: pickNames(x.names), isSellable: x.is_sellable }));
     },
     async listAreas(parentId) {
       if (parentId !== undefined && parentId !== null && !isUuid(parentId)) return [];
@@ -797,7 +803,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
     async getItem(id, viewerId) {
       if (!isUuid(id)) return null;
       const r = await pool.query(
-        `select i.*, a.name as area_name, c.name->>'fr' as category_name, p.id as p_id, p.display_name, p.bio, p.area_id as p_area, p.verification_level,
+        `select i.*, a.name as area_name, c.name->>'fr' as category_name, c.name as category_names, p.id as p_id, p.display_name, p.bio, p.area_id as p_area, p.verification_level,
            p.rating_avg, p.rating_count, p.deleted_at,
            (select storage_path from item_photos where item_id = i.id order by position limit 1) as first_photo,
            (select count(*)::int from favourites f where f.item_id = i.id) as fav_count,
@@ -813,7 +819,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
       const fees = await getFees();
       const detail: ItemDetail = {
         ...cardOf(x, fees), brand: x.brand, sizeLabel: x.size_label, description: x.description, photos, condition: x.condition,
-        categoryName: x.category_name ?? "", sellerId: x.seller_id,
+        categoryName: x.category_name ?? "", categoryNames: pickNames(x.category_names), sellerId: x.seller_id,
         seller: profileOf({ id: x.p_id, display_name: x.display_name, bio: x.bio, area_id: x.p_area, verification_level: x.verification_level, rating_avg: x.rating_avg, rating_count: x.rating_count }),
       };
       return detail;

@@ -39,12 +39,39 @@ const CATS: Cat[] = [
   ["cat-audio", "cat-electro", "Audio", true],
 ];
 
+// ---- agent P : noms de catégories en en / ln / sw (clé = identifiant du seed). Langue absente = repli sur le français
+// (règle de qualité : pas de traduction incertaine ; emprunts français acceptés en lingala). Bêta ln/sw, à relire par des locuteurs natifs.
+// La migration db/migrations/0013_category_names.sql reprend exactement ces valeurs (un test le vérifie).
+export type CategoryNames = NonNullable<Category["names"]>;
+export const CATEGORY_NAMES: Record<string, CategoryNames> = {
+  "cat-femme": { en: "Women", ln: "Basi", sw: "Wanawake" },
+  "cat-robes": { en: "Dresses", ln: "Robes", sw: "Magauni" },
+  "cat-hauts": { en: "Tops" },
+  "cat-pagnes": { en: "Pagnes and fabrics", ln: "Pagnes mpe tissus", sw: "Vitenge na vitambaa" },
+  "cat-chaussures-f": { en: "Women's shoes", ln: "Masapato ya basi", sw: "Viatu vya wanawake" },
+  "cat-sacs": { en: "Bags", ln: "Sacs", sw: "Mikoba" },
+  "cat-homme": { en: "Men", ln: "Mibali", sw: "Wanaume" },
+  "cat-chemises": { en: "Shirts", ln: "Chemises", sw: "Mashati" },
+  "cat-pantalons": { en: "Trousers", ln: "Pantalons", sw: "Suruali" },
+  "cat-chaussures-h": { en: "Men's shoes", ln: "Masapato ya mibali", sw: "Viatu vya wanaume" },
+  "cat-enfant": { en: "Children", ln: "Bana", sw: "Watoto" },
+  "cat-vetements-e": { en: "Children's clothes", ln: "Bilamba ya bana", sw: "Nguo za watoto" },
+  "cat-jouets": { en: "Toys", ln: "Jouets", sw: "Vitu vya kuchezea" },
+  "cat-maison": { en: "Home", ln: "Ndako", sw: "Nyumba" },
+  "cat-cuisine": { en: "Kitchen", ln: "Cuisine", sw: "Jikoni" },
+  "cat-deco": { en: "Decor", ln: "Décoration", sw: "Mapambo" },
+  "cat-electro": { en: "Electronics", ln: "Électronique", sw: "Vifaa vya elektroniki" },
+  "cat-telephones": { en: "Phones and accessories", ln: "Téléphones mpe accessoires", sw: "Simu na vifaa vyake" },
+  "cat-audio": { en: "Audio", ln: "Audio", sw: "Audio" },
+};
+
 export function seedCategories(): Category[] {
   return CATS.map(([id, parentId, name, isSellable]) => ({
     id: seedId(id),
     parentId: parentId ? seedId(parentId) : null,
     slug: id.replace(/^cat-/, ""),
     name,
+    names: { ...(CATEGORY_NAMES[id] ?? {}) },
     isSellable,
   }));
 }
