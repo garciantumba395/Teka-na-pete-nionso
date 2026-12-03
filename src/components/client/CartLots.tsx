@@ -8,13 +8,10 @@ import type { CartLot } from "@/lib/types";
 import { api, ApiError } from "./api";
 import { courierProblem, DeliveryPicker, useDelivery } from "./DeliveryChoice";
 import { useHydrated } from "./useHydrated";
+import { useI18n } from "@/i18n/client";
 
 // ---- agent J : lots (panier d'un même vendeur)
-const REASON: Record<string, string> = {
-  reserved: "Un autre acheteur est en train de le payer.",
-  sold: "Vendu.",
-  unavailable: "Plus disponible.",
-};
+const REASONS = ["reserved", "sold", "unavailable"] as const;
 
 export function CartLots({ lots }: { lots: CartLot[] }) {
   const [openKey, setOpenKey] = useState<string | null>(null);
@@ -32,6 +29,7 @@ export function CartLots({ lots }: { lots: CartLot[] }) {
 }
 
 function LotCard({ lot, lotKey, open, onOpen, splitNote }: { lot: CartLot; lotKey: string; open: boolean; onOpen: () => void; splitNote: boolean }) {
+  const { t, locale } = useI18n();
   const router = useRouter();
   const hydrated = useHydrated();
   const delivery = useDelivery();
@@ -50,7 +48,7 @@ function LotCard({ lot, lotKey, open, onOpen, splitNote }: { lot: CartLot; lotKe
       for (const itemId of itemIds) await api("/cart/remove", { body: { itemId } });
       router.refresh();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Erreur inattendue.");
+      setError(e instanceof ApiError ? e.message : t("ui.error_unexpected"));
     }
     setBusy(null);
   }
@@ -71,7 +69,7 @@ function LotCard({ lot, lotKey, open, onOpen, splitNote }: { lot: CartLot; lotKe
       const r = await api<{ order: { id: string } }>("/orders", { body });
       router.push(`/orders/${r.order.id}/pay`);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Erreur inattendue.");
+      setError(e instanceof ApiError ? e.message : t("ui.error_unexpected"));
       setBusy(null);
       router.refresh(); // le panier se met à jour : les articles devenus indisponibles sont signalés
     }
@@ -80,9 +78,9 @@ function LotCard({ lot, lotKey, open, onOpen, splitNote }: { lot: CartLot; lotKe
   return (
     <section className="stack" aria-labelledby={titleId} data-testid="cart-lot">
       <h2 id={titleId} className="h2" style={{ overflowWrap: "anywhere" }}>
-        Lot de <Link href={`/members/${lot.sellerId}`}>{lot.sellerName}</Link> · {lot.currency === "USD" ? "dollars" : "francs congolais"}
+        {t("cart.lot_of")} <Link href={`/members/${lot.sellerId}`}>{lot.sellerName}</Link> · {lot.currency === "USD" ? t("cart.currency_usd") : t("cart.currency_cdf")}
       </h2>
-      {splitNote && <p className="hint" style={{ margin: 0 }}>Ce vendeur a des articles dans deux devises : ils forment deux lots, avec deux commandes et deux paiements.</p>}
+      {splitNote && <p className="hint" style={{ margin: 0 }}>{t("cart.split_note")}</p>}
       <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 8 }}>
         {lot.lines.map((l) => (
           <li key={l.itemId} style={{ display: "flex", gap: 12, alignItems: "center", opacity: l.available ? 1 : 0.75 }}>
@@ -92,30 +90,30 @@ function LotCard({ lot, lotKey, open, onOpen, splitNote }: { lot: CartLot; lotKe
             ) : null}
             <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
               <Link href={`/items/${l.itemId}`}>{l.title}</Link>
-              {!l.available && <span className="error" role="note" style={{ display: "block" }}>{REASON[l.reason ?? "unavailable"]}</span>}
+              {!l.available && <span className="error" role="note" style={{ display: "block" }}>{t(`cart.reason_${REASONS.find((r) => r === l.reason) ?? "unavailable"}`)}</span>}
             </span>
-            <span className="price tnum">{formatMoney(l.priceMinor, l.currency)}</span>
-            <button type="button" className="btn btn-ghost btn-sm" disabled={!hydrated || busy !== null} onClick={() => remove([l.itemId])} aria-label={`Retirer ${l.title} du panier`}>
-              Retirer
+            <span className="price tnum">{formatMoney(l.priceMinor, l.currency, locale)}</span>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={!hydrated || busy !== null} onClick={() => remove([l.itemId])} aria-label={t("cart.remove_aria", { title: l.title })}>
+              {t("cart.remove")}
             </button>
           </li>
         ))}
       </ul>
       {lot.orderableItemIds.length > 0 && (
         <dl className="kv">
-          <dt>Sous-total ({lot.orderableItemIds.length} article{lot.orderableItemIds.length > 1 ? "s" : ""})</dt><dd className="tnum">{formatMoney(lot.itemsMinor, lot.currency)}</dd>
-          <dt>Protection acheteur</dt><dd className="tnum">{formatMoney(lot.protectionFeeMinor, lot.currency)}</dd>
-          <dt className="total">Total (hors livraison)</dt><dd className="total tnum">{formatMoney(lot.totalMinor, lot.currency)}</dd>
+          <dt>{t("cart.subtotal", { count: lot.orderableItemIds.length })}</dt><dd className="tnum">{formatMoney(lot.itemsMinor, lot.currency, locale)}</dd>
+          <dt>{t("cart.protection")}</dt><dd className="tnum">{formatMoney(lot.protectionFeeMinor, lot.currency, locale)}</dd>
+          <dt className="total">{t("cart.total_excl_delivery")}</dt><dd className="total tnum">{formatMoney(lot.totalMinor, lot.currency, locale)}</dd>
         </dl>
       )}
-      {lot.overLimit && <p className="error" role="alert" style={{ margin: 0 }}>Le total de ce lot dépasse la valeur maximale autorisée par commande. Retire des articles pour continuer.</p>}
+      {lot.overLimit && <p className="error" role="alert" style={{ margin: 0 }}>{t("cart.over_limit")}</p>}
       {unavailable.length > 0 && (
         <div className="stack">
           <p className="hint" style={{ margin: 0 }} role="status">
-            {unavailable.length > 1 ? "Certains articles ne sont plus disponibles." : "Un article n'est plus disponible."} Retire-{unavailable.length > 1 ? "les" : "le"} pour commander le reste du lot.
+            {t("cart.unavailable_hint", { count: unavailable.length })}
           </p>
           <button type="button" className="btn btn-secondary" disabled={!hydrated || busy !== null} onClick={() => remove(unavailable.map((l) => l.itemId))}>
-            Retirer {unavailable.length > 1 ? "les articles indisponibles" : "l'article indisponible"}
+            {t("cart.remove_unavailable", { count: unavailable.length })}
           </button>
         </div>
       )}
@@ -123,13 +121,13 @@ function LotCard({ lot, lotKey, open, onOpen, splitNote }: { lot: CartLot; lotKe
         <div className="stack">
           <DeliveryPicker itemId={lot.quoteItemId} currency={lot.currency} protectedPriceMinor={lot.totalMinor} />
           <button type="button" className="btn btn-primary btn-lg" onClick={order} disabled={!hydrated || busy !== null} aria-busy={busy === "order" || undefined} aria-describedby={error ? errId : undefined}>
-            Confirmer la commande du lot
+            {t("cart.confirm_order")}
           </button>
         </div>
       )}
       {(!open || blocked) && (
         <button type="button" className="btn btn-primary btn-lg" onClick={onOpen} disabled={!hydrated || blocked}>
-          Commander le lot · {formatMoney(lot.totalMinor, lot.currency)}
+          {t("cart.order_lot", { price: formatMoney(lot.totalMinor, lot.currency, locale) })}
         </button>
       )}
       {error && <span id={errId} className="error" role="alert">{error}</span>}
