@@ -1,16 +1,18 @@
 "use client";
 
 import { EmptyState } from "@/components/ui";
+import { useI18n } from "@/i18n/client";
 
 export default function GlobalError({ reset }: { error: Error; reset: () => void }) {
+  const { t } = useI18n();
   return (
     <div className="page narrow">
       <EmptyState
         icon="info"
-        title="Quelque chose s'est mal passé"
-        action={<button className="btn btn-primary" onClick={() => reset()}>Réessayer</button>}
+        title={t("misc_k.error_title")}
+        action={<button className="btn btn-primary" onClick={() => reset()}>{t("common.retry")}</button>}
       >
-        Ce n&apos;est pas de ta faute. Vérifie ta connexion puis réessaie.
+        {t("misc_k.error_body")}
       </EmptyState>
     </div>
   );

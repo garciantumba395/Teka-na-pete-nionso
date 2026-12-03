@@ -6,11 +6,13 @@ import { api, ApiError, safeNext } from "./api";
 import { OtpInput } from "./OtpInput";
 import { maskPhone } from "@/lib/phone";
 import { useHydrated } from "./useHydrated";
+import { useI18n } from "@/i18n/client";
 
 type Step = "phone" | "code" | "name";
 
 export function SignInForm({ next }: { next: string }) {
   const hydrated = useHydrated();
+  const { t } = useI18n();
   const router = useRouter();
   const [step, setStep] = useState<Step>("phone");
   const [phoneInput, setPhoneInput] = useState("");
@@ -41,7 +43,7 @@ export function SignInForm({ next }: { next: string }) {
       setStep("code");
       setCooldown(30);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Erreur inattendue.");
+      setError(err instanceof ApiError ? err.message : t("misc_k.error_unexpected"));
     } finally {
       setBusy(false);
     }
@@ -59,7 +61,7 @@ export function SignInForm({ next }: { next: string }) {
       if (err instanceof ApiError && err.code === "NAME_REQUIRED" && !displayName) {
         setStep("name");
       } else {
-        setError(err instanceof ApiError ? err.message : "Erreur inattendue.");
+        setError(err instanceof ApiError ? err.message : t("misc_k.error_unexpected"));
         if (err instanceof ApiError && (err.code === "OTP_WRONG" || err.code === "OTP_EXPIRED")) setCode("");
       }
     } finally {
@@ -67,12 +69,13 @@ export function SignInForm({ next }: { next: string }) {
     }
   }
 
+  const [demoBefore, demoAfter] = t("auth.demo_body", { code: "{code}" }).split("{code}"); // le code est mis en gras entre les deux moitiés
   return (
     <div className="stack-lg">
       {step === "phone" && (
         <form className="stack" onSubmit={sendCode} noValidate>
           <div className="field">
-            <label htmlFor="phone">Numéro de téléphone</label>
+            <label htmlFor="phone">{t("auth.phone_label")}</label>
             <div className="phone">
               <span className="prefix" aria-hidden="true">+243</span>
               <input
@@ -81,36 +84,36 @@ export function SignInForm({ next }: { next: string }) {
                 aria-invalid={error ? true : undefined} aria-describedby={error ? "phone-err" : "phone-hint"} autoFocus
               />
             </div>
-            <span id="phone-hint" className="hint">Nous t&apos;envoyons un code par SMS.</span>
+            <span id="phone-hint" className="hint">{t("auth.phone_hint")}</span>
             {error && <span id="phone-err" className="error" role="alert">{error}</span>}
           </div>
-          <button className="btn btn-primary btn-lg" type="submit" aria-busy={busy || undefined} disabled={busy || !hydrated}>Recevoir le code</button>
+          <button className="btn btn-primary btn-lg" type="submit" aria-busy={busy || undefined} disabled={busy || !hydrated}>{t("auth.send_code")}</button>
         </form>
       )}
 
       {step === "code" && (
         <div className="stack">
           <div className="field">
-            <label id="otp-label">Code reçu par SMS</label>
-            <span className="hint">Envoyé au {maskPhone(phone)}</span>
+            <label id="otp-label">{t("auth.code_label")}</label>
+            <span className="hint">{t("auth.sent_to", { phone: maskPhone(phone) })}</span>
             <OtpInput
-              value={code} onChange={setCode} onComplete={(c) => verify(c)} label="Code à 6 chiffres"
+              value={code} onChange={setCode} onComplete={(c) => verify(c)} label={t("auth.code_aria")}
               invalid={!!error} autoFocus describedBy={error ? "otp-err" : undefined}
             />
             {error && <span id="otp-err" className="error" role="alert">{error}</span>}
           </div>
           {devCode && (
             <div className="banner warn" role="note">
-              <div><strong>Mode démonstration</strong>Le code est <b className="tnum">{devCode}</b>. Aucun SMS n&apos;est envoyé.</div>
+              <div><strong>{t("auth.demo_title")}</strong>{demoBefore}<b className="tnum">{devCode}</b>{demoAfter}</div>
             </div>
           )}
           <button className="btn btn-primary btn-lg" type="button" disabled={busy || code.length < 6} aria-busy={busy || undefined} onClick={() => verify(code)}>
-            Valider
+            {t("auth.validate")}
           </button>
           <div className="rowflex" style={{ display: "flex", gap: 8, justifyContent: "space-between" }}>
-            <button className="btn btn-ghost btn-sm" type="button" onClick={() => { setStep("phone"); setError(null); }}>Changer de numéro</button>
+            <button className="btn btn-ghost btn-sm" type="button" onClick={() => { setStep("phone"); setError(null); }}>{t("auth.change_number")}</button>
             <button className="btn btn-ghost btn-sm" type="button" disabled={cooldown > 0 || busy} onClick={() => sendCode()}>
-              {cooldown > 0 ? `Renvoyer dans ${cooldown} s` : "Renvoyer le code"}
+              {cooldown > 0 ? t("auth.resend_in", { n: cooldown }) : t("auth.resend")}
             </button>
           </div>
         </div>
@@ -119,15 +122,15 @@ export function SignInForm({ next }: { next: string }) {
       {step === "name" && (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); verify(code, name); }} noValidate>
           <div className="field">
-            <label htmlFor="name">Comment t&apos;appeler ?</label>
+            <label htmlFor="name">{t("auth.name_label")}</label>
             <input
               id="name" className="input" autoComplete="given-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={40}
               aria-invalid={error ? true : undefined} aria-describedby={error ? "name-err" : "name-hint"} autoFocus
             />
-            <span id="name-hint" className="hint">Ce nom sera visible des acheteurs et des vendeurs.</span>
+            <span id="name-hint" className="hint">{t("auth.name_hint")}</span>
             {error && <span id="name-err" className="error" role="alert">{error}</span>}
           </div>
-          <button className="btn btn-primary btn-lg" type="submit" disabled={busy || !hydrated} aria-busy={busy || undefined}>Créer mon compte</button>
+          <button className="btn btn-primary btn-lg" type="submit" disabled={busy || !hydrated} aria-busy={busy || undefined}>{t("auth.create_account")}</button>
         </form>
       )}
     </div>

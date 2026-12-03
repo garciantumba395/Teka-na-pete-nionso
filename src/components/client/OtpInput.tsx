@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { useI18n } from "@/i18n/client";
 
 /** Saisie d'un code à N chiffres : une case par chiffre, collage du code entier, retour arrière, flèches. */
 export function OtpInput({
@@ -16,6 +17,7 @@ export function OtpInput({
   autoFocus?: boolean;
   describedBy?: string;
 }) {
+  const { t } = useI18n();
   const refs = useRef<(HTMLInputElement | null)[]>([]);
   const prevLen = useRef(value.length);
   const digits = Array.from({ length }, (_, i) => value[i] ?? "");
@@ -45,7 +47,7 @@ export function OtpInput({
           maxLength={1}
           value={d}
           disabled={disabled}
-          aria-label={`${label}, chiffre ${i + 1} sur ${length}`}
+          aria-label={t("auth.otp_digit", { label, i: i + 1, n: length })}
           aria-invalid={invalid || undefined}
           aria-describedby={describedBy}
           autoFocus={autoFocus && i === 0}
