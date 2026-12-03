@@ -1,6 +1,18 @@
 import { cleanLine } from "./text";
 import { NextResponse } from "next/server";
 import { AppError, isAppError } from "./types";
+import { getLocale } from "@/i18n/server";
+import { DEFAULT_LOCALE, type Locale } from "@/i18n/config";
+import { translateDetails, translateServerMessage } from "@/i18n/server-messages";
+
+/** Langue de la requête en cours (cookie > en-tête) ; français hors contexte de requête. Jamais d'exception. */
+async function requestLocale(): Promise<Locale> {
+  try {
+    return await getLocale();
+  } catch {
+    return DEFAULT_LOCALE;
+  }
+}
 
 export function json(data: unknown, status = 200, headers?: HeadersInit) {
   return NextResponse.json(data, { status, headers });
@@ -14,11 +26,12 @@ export async function handle(fn: () => Promise<Response>): Promise<Response> {
     if (isAppError(e)) {
       const headers: Record<string, string> = {};
       if (e.code === "RATE_LIMITED" && e.details?.retryAfter) headers["Retry-After"] = e.details.retryAfter;
-      return json({ error: { code: e.code, message: e.message, details: e.code === "RATE_LIMITED" ? undefined : e.details } }, e.status, headers);
+      const locale = await requestLocale();
+      return json({ error: { code: e.code, message: translateServerMessage(e.message, locale), details: e.code === "RATE_LIMITED" ? undefined : translateDetails(e.details, locale) } }, e.status, headers);
     }
     // Jamais de détail interne dans la réponse.
     console.error("[api] erreur inattendue", e);
-    return json({ error: { code: "INTERNAL", message: "Une erreur est survenue. Réessaie dans un instant." } }, 500);
+    return json({ error: { code: "INTERNAL", message: translateServerMessage("Une erreur est survenue. Réessaie dans un instant.", await requestLocale()) } }, 500);
   }
 }
 
