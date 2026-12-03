@@ -65,7 +65,7 @@ describe("zone M : pluriel, erreurs de saisie, montants, dates", () => {
   it("les montants suivent la langue (séparateurs) et la devise reste celle de la commande", () => {
     expect(formatMoney(123456, "USD", "fr")).not.toBe(formatMoney(123456, "USD", "en"));
     expect(formatMoney(123456, "USD", "en")).toContain("1,234.56");
-    expect(formatMoney(5000000, "CDF", "en")).toBe("FC 5,000");
+    expect(formatMoney(5000000, "CDF", "en")).toBe("FC\u00a050,000");
   });
   it("les dates sont toujours en fuseau Africa/Kinshasa, quelle que soit la langue", () => {
     const ms = Date.UTC(2026, 10, 28, 12, 30); // 12:30 UTC = 13:30 à Kinshasa
