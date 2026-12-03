@@ -44,3 +44,58 @@ describe("notifications : textes et liens", () => {
     }
   });
 });
+
+// ---- agent N : langues
+describe("notifications : langues", () => {
+  const payload = { conversationId: "c1", orderId: "o1", disputeId: "d1", itemTitle: "Robe", senderName: "Marie", count: 3, role: "buyer" as const, rating: 5, until: Date.UTC(2023, 10, 14, 23, 30) };
+  const LOCALES = ["fr", "en", "ln", "sw"] as const;
+
+  it("chaque type se décrit dans chaque langue, sans clé brute ni variable non remplacée", () => {
+    for (const locale of LOCALES) {
+      for (const kind of NOTIFICATION_KINDS) {
+        for (const role of ["buyer", "seller"] as const) {
+          const d = describeNotification({ kind, payload: { ...payload, role } }, locale);
+          for (const txt of [d.title, d.body]) {
+            expect(txt, `${locale}/${kind}`).not.toMatch(/notifytexts\.|\{[a-z_]+\}/);
+            expect(txt.length, `${locale}/${kind}`).toBeGreaterThan(3);
+          }
+        }
+      }
+    }
+  });
+
+  it("l'anglais est écrit en anglais, avec la date de suspension en fuseau fixe", () => {
+    const d = describeNotification({ kind: "suspension", payload }, "en");
+    expect(d.title).toBe("Account suspended");
+    expect(d.body).toContain("15 November 2023");
+    expect(describeNotification({ kind: "message_received", payload }, "en").body).toBe("3 unread messages about “Robe”.");
+    expect(describeNotification({ kind: "review_received", payload }, "en").body).toContain("(5 out of 5)");
+    expect(describeNotification({ kind: "parcel_received", payload }, "en").body).toMatch(/in \d+ hours/);
+  });
+
+  it("la langue absente retombe sur le français, jamais sur une clé", () => {
+    expect(describeNotification({ kind: "order_paid", payload }, "ln").title).toBe("Commande payée");
+    expect(describeNotification({ kind: "order_paid", payload }).title).toBe("Commande payée");
+  });
+
+  it("SMS : chaque langue, 160 caractères au plus, sans chiffre ; ln retombe sur le français ; les types non critiques n'ont pas de SMS", () => {
+    for (const locale of LOCALES) {
+      for (const kind of NOTIFICATION_KINDS) {
+        const t = smsText(kind, locale);
+        if (!(kind in SMS_KIND_CATEGORY)) { expect(t, `${locale}/${kind}`).toBeNull(); continue; }
+        expect(t!.length, `${locale}/${kind}`).toBeLessThanOrEqual(160);
+        expect(t, `${locale}/${kind}`).not.toMatch(/\d|\{|notifytexts/);
+      }
+    }
+    expect(smsText("order_paid", "en")).toMatch(/has just been paid/);
+    expect(smsText("order_paid", "ln")).toBe(smsText("order_paid", "fr"));
+    expect(smsText("order_paid")).toBe(smsText("order_paid", "fr"));
+  });
+
+  it("SMS en swahili : alphabet GSM seulement (pas d'accent qui double le coût)", () => {
+    for (const kind of Object.keys(SMS_KIND_CATEGORY) as (keyof typeof SMS_KIND_CATEGORY)[]) {
+      const sw = smsText(kind, "sw")!;
+      if (sw !== smsText(kind, "fr")) expect(sw).toMatch(/^[\x20-\x7E]+$/); // traduit ; sinon repli français (accents, inchangé)
+    }
+  });
+});

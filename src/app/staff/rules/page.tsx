@@ -1,33 +1,40 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { AppBar, Banner } from "@/components/ui";
+import { getT } from "@/i18n/server";
 import { getData } from "@/lib/data";
 import { currentUser } from "@/lib/session";
 
-export const metadata: Metadata = { title: "Règles d'articles interdits" };
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getT();
+  return { title: t("staff.rules_meta") };
+}
 
 export default async function StaffRulesPage() {
   const me = await currentUser();
   if (!me) redirect(`/signin?next=${encodeURIComponent("/staff/rules")}`);
   if (!["moderator", "support", "admin"].includes(me.role ?? "member")) notFound();
+  const { t } = await getT(me.lang);
   const rules = await getData().listProhibitedRules();
+  // Libellés traduits par règle (clés prohibited.rule_<id>_label / _message, agent O) ; à défaut, le texte de la règle.
+  const tr = (key: string, fallback: string) => { const v = t(key); return v === key ? fallback : v; };
   return (
     <div className="narrow-wide" style={{ maxWidth: "var(--layout-content-max)", margin: "0 auto" }}>
-      <AppBar title="Articles interdits" back="/staff" />
+      <AppBar title={t("staff.rules_title")} back="/staff" />
       <div className="page stack">
-        <Banner kind="warn" title="Liste à faire valider par un juriste local">
-          Ce catalogue est une base de travail prudente. Avant le lancement public, un juriste de RDC doit le relire (armes, stupéfiants, médicaments,
-          faune protégée, minerais, documents officiels). Les règles se modifient dans la table prohibited_rules, sans redéployer (cache de 30 secondes).
+        <Banner kind="warn" title={t("staff.rules_banner_title")}>
+          {t("staff.rules_banner_body")}
         </Banner>
         <p className="muted" style={{ margin: 0 }}>
-          {rules.length} règles actives. Les mots-clés ne sont jamais affichés, ni ici ni dans les refus. Aucun rôle ne peut publier malgré un refus.
+          {t("staff.rules_count", { n: rules.length })}
         </p>
         <ul className="stack" style={{ listStyle: "none", padding: 0, margin: 0 }}>
           {rules.map((r) => (
             <li key={r.id} style={{ background: "var(--color-surface)", borderRadius: "var(--radius-md)", padding: "var(--space-16)" }}>
-              <strong>{r.label}</strong> <span className="hint">({r.id})</span>
-              <p className="muted" style={{ margin: "var(--space-8) 0 0" }}>{r.message}</p>
+              <strong>{tr(`prohibited.rule_${r.id}_label`, r.label)}</strong> <span className="hint">({r.id})</span>
+              <p className="muted" style={{ margin: "var(--space-8) 0 0" }}>{tr(`prohibited.rule_${r.id}_message`, r.message)}</p>
             </li>
           ))}
         </ul>

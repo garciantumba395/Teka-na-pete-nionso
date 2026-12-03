@@ -34,18 +34,28 @@ export const ORDER_STATUS_LABEL: Record<string, string> = {
 export const ERROR_FALLBACK = "Une erreur est survenue. Réessaie dans un instant.";
 export const NETWORK_ERROR = "Connexion impossible. Vérifie ton réseau puis réessaie.";
 
-export const DISPUTE_REASONS: { value: "not_received" | "damaged" | "not_as_described" | "other"; label: string; hint: string }[] = [
-  { value: "not_received", label: "La remise n'a pas eu lieu", hint: "L'autre personne ne s'est pas présentée ou n'a pas remis l'article." },
-  { value: "damaged", label: "L'article est abîmé", hint: "Il est cassé ou plus abîmé que dans l'annonce." },
-  { value: "not_as_described", label: "L'article ne correspond pas à l'annonce", hint: "Autre taille, autre modèle, défaut non annoncé." },
-  { value: "other", label: "Autre problème", hint: "Explique-nous la situation." },
-];
+// ---- agent N : motifs de litige et de signalement (textes dans les espaces « disputes » et « reports »)
+export const DISPUTE_REASON_VALUES = ["not_received", "damaged", "not_as_described", "other"] as const;
+export type DisputeReasonValue = (typeof DISPUTE_REASON_VALUES)[number];
+export const REPORT_REASON_VALUES = ["prohibited", "counterfeit", "scam", "offensive", "harassment", "other"] as const;
+export type ReportReasonValue = (typeof REPORT_REASON_VALUES)[number];
 
-export const REPORT_REASONS: { value: "prohibited" | "counterfeit" | "scam" | "offensive" | "harassment" | "other"; label: string }[] = [
-  { value: "prohibited", label: "Article interdit" },
-  { value: "counterfeit", label: "Contrefaçon" },
-  { value: "scam", label: "Arnaque ou paiement hors de l'appli" },
-  { value: "offensive", label: "Contenu choquant" },
-  { value: "harassment", label: "Harcèlement ou menaces" },
-  { value: "other", label: "Autre raison" },
-];
+type Tr = (key: string) => string;
+
+/** Motifs de litige traduits (`t` : traducteur serveur ou client). */
+export function disputeReasons(t: Tr): { value: DisputeReasonValue; label: string; hint: string }[] {
+  return DISPUTE_REASON_VALUES.map((value) => ({ value, label: t(`disputes.reason_${value}_label`), hint: t(`disputes.reason_${value}_hint`) }));
+}
+/** Libellé d'un motif de litige (chaîne vide si la valeur est inconnue). */
+export function disputeReasonLabel(t: Tr, value: string): string {
+  return (DISPUTE_REASON_VALUES as readonly string[]).includes(value) ? t(`disputes.reason_${value}_label`) : "";
+}
+
+/** Motifs de signalement traduits. */
+export function reportReasons(t: Tr): { value: ReportReasonValue; label: string }[] {
+  return REPORT_REASON_VALUES.map((value) => ({ value, label: t(`reports.reason_${value}`) }));
+}
+export function reportReasonLabel(t: Tr, value: string): string {
+  return (REPORT_REASON_VALUES as readonly string[]).includes(value) ? t(`reports.reason_${value}`) : "";
+}
+// ---- fin agent N

@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, ApiError } from "./api";
+import { useI18n } from "@/i18n/client";
 import { useHydrated } from "./useHydrated";
 
 export interface NotificationRow {
@@ -18,6 +19,7 @@ export interface NotificationRow {
 
 export function NotificationList({ rows, unreadCount }: { rows: NotificationRow[]; unreadCount: number }) {
   const router = useRouter();
+  const { t } = useI18n();
   const hydrated = useHydrated();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -28,10 +30,10 @@ export function NotificationList({ rows, unreadCount }: { rows: NotificationRow[
     setError(null);
     try {
       await api(`/notifications/${id}/read`, { method: "POST" });
-      setStatus("Notification marquée comme lue.");
+      setStatus(t("notifications.marked"));
       router.refresh();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Erreur inattendue.");
+      setError(e instanceof ApiError ? e.message : t("misc_n.error_unexpected"));
     } finally {
       setBusy(null);
     }
@@ -42,10 +44,10 @@ export function NotificationList({ rows, unreadCount }: { rows: NotificationRow[
     setError(null);
     try {
       await api("/notifications/read-all", { method: "POST" });
-      setStatus("Toutes les notifications sont marquées comme lues.");
+      setStatus(t("notifications.marked_all"));
       router.refresh();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Erreur inattendue.");
+      setError(e instanceof ApiError ? e.message : t("misc_n.error_unexpected"));
     } finally {
       setBusy(null);
     }
@@ -67,15 +69,15 @@ export function NotificationList({ rows, unreadCount }: { rows: NotificationRow[
     <div className="stack">
       <div className="notif-actions">
         <p className="muted" style={{ margin: 0 }} aria-live="polite">
-          {unreadCount > 0 ? `${unreadCount} non lue${unreadCount > 1 ? "s" : ""}` : "Tout est lu"}
+          {unreadCount > 0 ? t("notifications.unread", { count: unreadCount }) : t("notifications.all_read")}
         </p>
         <button className="btn btn-secondary" type="button" disabled={unreadCount === 0 || busy !== null || !hydrated} aria-busy={busy === "all" || undefined} onClick={markAll}>
-          Tout marquer comme lu
+          {t("notifications.mark_all")}
         </button>
       </div>
       {error && <span className="error" role="alert">{error}</span>}
       <p className="sr-only" role="status">{status}</p>
-      <ul className="notif-list" aria-label="Notifications">
+      <ul className="notif-list" aria-label={t("notifications.list_label")}>
         {rows.map((r) => (
           <li key={r.id} className="notif" data-unread={!r.read}>
             {r.href ? (
@@ -86,8 +88,8 @@ export function NotificationList({ rows, unreadCount }: { rows: NotificationRow[
               <div className="notif-main"><Content row={r} /></div>
             )}
             {!r.read && (
-              <button className="btn btn-ghost" type="button" disabled={busy !== null || !hydrated} onClick={() => markRead(r.id)} aria-label={`Marquer comme lue : ${r.title}`}>
-                Marquer comme lue
+              <button className="btn btn-ghost" type="button" disabled={busy !== null || !hydrated} onClick={() => markRead(r.id)} aria-label={t("notifications.mark_read_aria", { title: r.title })}>
+                {t("notifications.mark_read")}
               </button>
             )}
           </li>
@@ -98,11 +100,12 @@ export function NotificationList({ rows, unreadCount }: { rows: NotificationRow[
 }
 
 function Content({ row }: { row: NotificationRow }) {
+  const { t } = useI18n();
   return (
     <>
       <span className="notif-title">
         <strong>{row.title}</strong>
-        {!row.read && <span className="notif-new">Nouveau</span>}
+        {!row.read && <span className="notif-new">{t("notifications.new_badge")}</span>}
       </span>
       <span className="notif-body">{row.body}</span>
       <span className="hint">{row.dateLabel}</span>

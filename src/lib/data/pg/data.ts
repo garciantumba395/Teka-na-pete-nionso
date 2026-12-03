@@ -487,15 +487,15 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
   function fireSms(jobs: SmsJob[]) {
     for (const j of jobs) {
       const category = SMS_KIND_CATEGORY[j.kind];
-      const text = smsText(j.kind);
-      if (!category || !text) continue;
+      if (!category || !smsText(j.kind)) continue;
       const p: Promise<void> = (async () => {
         try {
           const r = (await pool.query(
-            `select p.phone, coalesce(np.sms_orders, true) as sms_orders, coalesce(np.sms_disputes, true) as sms_disputes
+            `select p.phone, p.preferred_lang, coalesce(np.sms_orders, true) as sms_orders, coalesce(np.sms_disputes, true) as sms_disputes
              from profiles p left join notification_preferences np on np.user_id = p.id where p.id = $1 and p.deleted_at is null`, [j.userId])).rows[0];
           if (!r?.phone) return;
           if (!(category === "orders" ? r.sms_orders : r.sms_disputes)) return;
+          const text = smsText(j.kind, asLocale(r.preferred_lang) ?? "fr")!; // agent N : le SMS part dans la langue du destinataire
           const rl = await api.rateLimit(`sms:notif:${sha256(r.phone).slice(0, 24)}`, SMS_DAILY_LIMIT, 86_400);
           if (!rl.allowed) return;
           await sms.send(r.phone, text);
