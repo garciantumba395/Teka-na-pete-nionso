@@ -5,7 +5,7 @@ Choix des matières (max 3),vente,could,yes,no,[SRC] catalog-rules
 Plafond de valeur par article,vente,should,yes,yes,[SRC] 1000 USD chez Vinted; à adapter par devise locale | M0 : plafond vérifié côté serveur dans les deux devises. Valeur PLACEHOLDER (1 000 USD)
 Interdiction des enchères (prix fixe uniquement),vente,should,yes,yes,"[SRC] catalog-rules | M0 : prix fixe uniquement, pas d'enchères"
 Lots (bundles) avec prix total affiché,vente,should,yes,yes,"[SRC] catalog-rules | M1 : panier côté serveur (20 articles), page /cart groupée par vendeur et devise, une commande = un paiement, un code de remise, un litige, un avis ; réservation atomique ; lot mixte USD/CDF refusé (422) ; frais de livraison calculés une fois"
-Annonce masquée avec 24 h pour corriger,modération,should,yes,partial,[SRC] catalog-rules | M1 : masquage par la modération ; pas de délai de 24 h pour corriger ni de notification
+Annonce masquée avec 24 h pour corriger,modération,should,yes,yes,[SRC] catalog-rules | Vendeur prévenu du motif général ; correction et renvoi sous 24 h (PLACEHOLDER) ; décision par l'assistance ; retrait automatique passé le délai
 Catalogue de catégories autorisées / interdites,catalogue,must,yes,yes,"[SRC] catalog-rules; adapter la liste au marché local | Catalogue de règles d'articles interdits (12 règles par défaut, refus 422 à la publication, page publique, administration). À FAIRE VALIDER par un juriste local ; la détection par mots ne remplace pas le signalement"
 Recherche et filtres (catégorie/taille/marque/prix/état),découverte,must,yes,yes,"[IMG] captures 5 à 7 : tri, catégorie, lieu, prix, taille, marque, état, matière, couleur, retrait en personne | M1 : mot-clé, catégorie, prix max, rayon, marque, taille, état. Pas de tri, matière, couleur"
 Fil d'accueil / catalogue de résultats,découverte,must,yes,yes,"[IMG] captures 1 à 5 : grille à 2 colonnes, prix, cœur et compteur, carrousels | M0 : S01 et S03"
@@ -16,7 +16,7 @@ Vérification de compte,compte,should,yes,partial,[SRC] safety (existence confir
 Profil public avec badge vérifié,compte,should,yes,yes,"[SRC] safety | M0 : profil public, mention « numéro vérifié »"
 Messagerie acheteur-vendeur,messagerie,must,yes,yes,"[SRC] safety | M1 : messages texte, non lus, interrogation toutes les 4 s (pas de temps réel), rappel de sécurité sur numéro ou lien. Pas de photos dans les messages"
 Filtre anti-spam dans les messages,messagerie,should,yes,partial,[SRC] safety | Détection de numéro et de lien : message remis avec un rappel (pas de blocage ni de modération)
-Offres de prix / négociation,messagerie,should,yes,no,[INF] à confirmer
+Offres de prix / négociation,messagerie,should,yes,yes,[INF] à confirmer | Offre dans la conversation (plancher 50 % ; 24 h pour répondre ; 24 h pour commander : PLACEHOLDERS) ; prix convenu appliqué par le serveur
 Achat via bouton « Acheter » (paiement protégé),paiement,must,yes,yes,"[SRC] how_it_works / refund policy | M0 : réservation atomique, paiement mobile money (factice)"
 Frais de protection ajoutés à l'acheteur,paiement,must,yes,yes,"[SRC] montant non lu. [IMG] captures 4 et 5 : prix « incl. » avec bouclier dès la liste | M0 : 5 % avec minimum, valeurs PLACEHOLDER"
 0 frais vendeur,paiement,must,yes,yes,[SRC] how_it_works | M0
@@ -28,7 +28,7 @@ Dépôt en point relais ou collecte à domicile,livraison,should,yes,no,[SRC] ho
 Suivi de colis en temps réel,livraison,must,yes,partial,[SRC] how_it_works | Frise et historique horodaté renseignés à la main par le vendeur (coursier indépendant) ; pas de suivi en temps réel ni d'intégration à un transporteur
 Bouton « J'ai un problème » et litige guidé,litiges,must,yes,yes,"[SRC] refund policy | M1 : motif guidé puis description, sur commande payée et pas encore remise, par l'acheteur ou le vendeur"
 Motifs : non reçu / endommagé / non conforme,litiges,must,yes,yes,"[SRC] refund policy | M1 : 4 motifs (remise non faite, abîmé, non conforme, autre)"
-Photos obligatoires pour dommage,litiges,should,yes,partial,"[SRC] refund policy | Photos de preuve privées (6 par membre et par litige), facultatives : pas obligatoires pour le motif « abîmé »"
+Photos obligatoires pour dommage,litiges,should,yes,yes,"[SRC] refund policy | Photos de preuve privées (6 par membre et par litige), obligatoires pour le motif « abîmé », contrôlées par le serveur"
 Fenêtre de signalement de 2 jours calendaires,litiges,must,yes,yes,[SRC] refund policy | Main propre : litige avant la remise. Coursier : litige tant que la fenêtre de 48 h après « reçu » est ouverte
 Retour sous 5 jours ouvrés (retour payé par l'acheteur),litiges,should,yes,no,[SRC] refund policy
 Colis perdu : enquête après 25 jours ouvrés,litiges,should,yes,partial,[SRC] refund policy; adapter aux délais locaux | « Colis non reçu » ouvre un litige ; remboursement automatique après 10 jours (PLACEHOLDER) sans livraison. Pas d'enquête transporteur
@@ -36,7 +36,7 @@ Remboursement complet (prix+frais+livraison+taxes),litiges,must,yes,yes,"[SRC] r
 Arbitrage par le support si désaccord,litiges,must,yes,yes,"[SRC] refund policy | M1 : rôle support/admin, écran /staff, décision rembourser ou payer, échanges des deux parties. Pas de décision partielle ni de délai de réponse automatique"
 Avis après commande terminée uniquement,confiance,must,yes,yes,"[SRC] safety | M1 : note de 1 à 5 et commentaire, un par membre et par commande terminée, affichés sur le profil"
 Signalement d'annonces et de membres,modération,must,yes,yes,"[SRC] safety | M1 : motifs, doublons ignorés, file de modération"
-Suspension (ex. 7 jours) ou blocage permanent,modération,should,yes,partial,"[SRC] catalog-rules | M1 : suspension de 7 jours (sessions coupées, actions refusées). Pas de blocage permanent"
+Suspension (ex. 7 jours) ou blocage permanent,modération,should,yes,yes,"[SRC] catalog-rules | Suspension de 7 jours ; blocage permanent (support et administrateur), commandes réglées, solde conservé et dû ; pas d'outil de versement du solde"
 Scoring de risque prédictif (fraude),modération,could,yes,skip,[SRC] safety; basé sur les données de l'original; version simple à la place
 Compte Pro avec vérification société,pro,could,yes,no,[SRC] vinted.fr/pro
 Retour 14 jours obligatoire pour vendeurs Pro,pro,could,yes,no,[SRC] pro; dépend du droit local
@@ -53,7 +53,7 @@ Remise en main propre avec code de confirmation,livraison,must,no,yes,"[AFR] | M
 Livreurs et coursiers locaux (motos) intégrés,livraison,must,no,partial,"[AFR] | Coursier indépendant : le vendeur saisit nom, téléphone et référence ; frais par grille PLACEHOLDER ; frais de livraison versés au vendeur par défaut (il règle le coursier) ou gardés par la plateforme avec écran /staff/courier-fees pour les régler. Aucun coursier partenaire intégré"
 Localisation par repère / partage de position,livraison,should,no,partial,"[AFR] adressage informel | Commune + position approximative de l'annonce. Champ « repère » de la commande : API prête, pas d'interface"
 Mode léger : PWA et images compressées,plateforme,must,no,yes,"[AFR] connexion mobile inégale | Images compressées, police système, 0 Ko de police. Manifeste PWA et service worker : non construits | Application installable (manifeste, icônes originales, page hors-ligne, bandeau d'installation), images compressées côté client, JS initial 463 à 475 Ko brut (138 à 143 Ko gzip). Performance NON mesurée sur un vrai téléphone"
-Multilingue (FR / EN + langues locales),plateforme,must,no,no,[AFR]
+Multilingue (FR / EN + langues locales),plateforme,must,no,partial,[AFR] | Français et anglais complets ; swahili 89 % et lingala 30 % (bêta ; non relus par un locuteur natif ; repli sur le français)
 Multi-devises locales et plafonds adaptés,paiement,must,no,partial,"[AFR] | USD et CDF, plafond par devise. Taux de change PLACEHOLDER (2 800)"
 Partage d'annonce et notifications WhatsApp,engagement,should,no,no,[AFR]
 Vérification par numéro de téléphone (puis pièce d'identité),compte,must,no,partial,"[AFR] | Code SMS (factice). Pièce d'identité non construite | [BACKEND] Codes stockés en empreinte, 5 essais puis verrouillage, limites par numéro et par adresse. SMS réel non branché"
