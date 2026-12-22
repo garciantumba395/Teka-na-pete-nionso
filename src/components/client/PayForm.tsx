@@ -5,12 +5,13 @@ import { useRouter } from "next/navigation";
 import { api, ApiError, newKey } from "./api";
 import { PAYMENT_METHODS } from "@/lib/copy";
 import { useHydrated } from "./useHydrated";
+import { useI18n } from "@/i18n/client";
 
 type Phase = "form" | "pending" | "failed";
 interface PaymentState { orderStatus: string; payment: { status: string; failureCode: string | null } | null }
 
-const FAILURE_TEXT: Record<string, string> = {
-  INSUFFICIENT_FUNDS: "Solde insuffisant sur ton compte mobile money.",
+const FAILURE_KEY: Record<string, string> = {
+  INSUFFICIENT_FUNDS: "pay.failure_insufficient",
 };
 
 /** Compte à rebours basé sur la durée restante calculée par le serveur et une horloge monotone :
@@ -40,6 +41,7 @@ export function PayForm({
   orderId, totalLabel, defaultPhone, expiresInMs, initialPending,
 }: { orderId: string; totalLabel: string; defaultPhone: string; expiresInMs: number; initialPending: boolean }) {
   const hydrated = useHydrated();
+  const { t } = useI18n();
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>(initialPending ? "pending" : "form");
   const [method, setMethod] = useState<string>(PAYMENT_METHODS[0].value);
@@ -64,13 +66,13 @@ export function PayForm({
       } else if (s.payment?.status === "failed") {
         stop();
         keyRef.current = newKey();
-        setError(FAILURE_TEXT[s.payment.failureCode ?? ""] ?? "Le paiement a été refusé.");
+        setError(t(FAILURE_KEY[s.payment.failureCode ?? ""] ?? "pay.failure_refused"));
         setPhase("failed");
       }
     } catch {
       /* réseau instable : on réessaie au prochain tour */
     }
-  }, [orderId, router]);
+  }, [orderId, router, t]);
 
   useEffect(() => {
     if (phase !== "pending") return;
@@ -88,7 +90,7 @@ export function PayForm({
       await api(`/orders/${orderId}/pay`, { body: { method, msisdn: phone, idempotencyKey: keyRef.current } });
       setPhase("pending");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Erreur inattendue.");
+      setError(err instanceof ApiError ? err.message : t("orders.unexpected"));
     } finally {
       setBusy(false);
     }
@@ -114,11 +116,11 @@ export function PayForm({
       <div className="stack-lg" aria-live="polite">
         <div className="pending" role="status">
           <div className="pulse" aria-hidden="true" />
-          <strong>Valide le paiement sur ton téléphone</strong>
-          <span className="muted">Entre ton code secret quand le message apparaît. Ne ferme pas cette page, elle se met à jour toute seule.</span>
+          <strong>{t("pay.pending_title")}</strong>
+          <span className="muted">{t("pay.pending_body")}</span>
         </div>
         <p className="hint" style={{ textAlign: "center", margin: 0 }}>
-          Article réservé encore <Countdown expiresInMs={expiresInMs} onExpire={expire} />
+          {t("pay.reserved")} <Countdown expiresInMs={expiresInMs} onExpire={expire} />
         </p>
       </div>
     );
@@ -128,13 +130,13 @@ export function PayForm({
     <form className="stack-lg" onSubmit={pay} noValidate>
       {error && (
         <div className="banner danger" role="alert">
-          <div><strong>{phase === "failed" ? "Paiement refusé" : "Impossible de payer"}</strong>{error}</div>
+          <div><strong>{phase === "failed" ? t("pay.refused_title") : t("pay.cannot_pay")}</strong>{error}</div>
         </div>
       )}
 
       <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
-        <legend style={{ font: "600 var(--text-sm-size)/var(--text-sm-line) var(--font-sans)", marginBottom: 8 }}>Moyen de paiement</legend>
-        <div className="momo" role="radiogroup" aria-label="Moyen de paiement">
+        <legend style={{ font: "600 var(--text-sm-size)/var(--text-sm-line) var(--font-sans)", marginBottom: 8 }}>{t("pay.method")}</legend>
+        <div className="momo" role="radiogroup" aria-label={t("pay.method")}>
           {PAYMENT_METHODS.map((m) => (
             <label key={m.value}>
               <input type="radio" name="method" value={m.value} checked={method === m.value} onChange={() => setMethod(m.value)} />
@@ -145,19 +147,19 @@ export function PayForm({
       </fieldset>
 
       <div className="field">
-        <label htmlFor="msisdn">Numéro à débiter</label>
+        <label htmlFor="msisdn">{t("pay.number_label")}</label>
         <div className="phone">
           <span className="prefix" aria-hidden="true">+243</span>
           <input id="msisdn" className="input tnum" type="tel" inputMode="tel" autoComplete="tel-national" value={phone} onChange={(e) => setPhone(e.target.value)} aria-describedby="msisdn-hint" />
         </div>
-        <span id="msisdn-hint" className="hint">Tu recevras une demande de validation sur ce numéro.</span>
+        <span id="msisdn-hint" className="hint">{t("pay.number_hint")}</span>
       </div>
 
       <div className="stack">
-        <button className="btn btn-primary btn-lg" type="submit" disabled={busy || !hydrated} aria-busy={busy || undefined}>Payer {totalLabel}</button>
-        <button className="btn btn-ghost" type="button" onClick={cancel}>Annuler la commande</button>
+        <button className="btn btn-primary btn-lg" type="submit" disabled={busy || !hydrated} aria-busy={busy || undefined}>{t("pay.pay_button", { total: totalLabel })}</button>
+        <button className="btn btn-ghost" type="button" onClick={cancel}>{t("pay.cancel_order")}</button>
       </div>
-      <p className="hint" style={{ margin: 0, textAlign: "center" }}>Article réservé encore <Countdown expiresInMs={expiresInMs} onExpire={expire} /></p>
+      <p className="hint" style={{ margin: 0, textAlign: "center" }}>{t("pay.reserved")} <Countdown expiresInMs={expiresInMs} onExpire={expire} /></p>
     </form>
   );
 }
