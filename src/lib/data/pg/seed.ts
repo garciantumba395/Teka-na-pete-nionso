@@ -37,6 +37,9 @@ export async function seedReference(pool: Pool): Promise<void> {
     claim_window_hours: FEES.claimWindowMs / 3_600_000,
     courier_stale_days: FEES.courierStaleMs / 86_400_000,
     courier_fee_mode: FEES.courierFeeMode,
+    offer_min_pct_bps: FEES.offers.minPctBps, // agent U
+    offer_pending_hours: FEES.offers.pendingTtlMs / 3_600_000,
+    offer_accepted_hours: FEES.offers.acceptedTtlMs / 3_600_000,
     shipping_grid: { ...FEES.shippingGrid, _placeholder: true },
   };
   for (const [key, value] of Object.entries(settings)) {

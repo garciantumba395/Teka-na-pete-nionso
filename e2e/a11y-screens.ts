@@ -98,6 +98,17 @@ export function defineA11y(label: string) {
       await buyer.request.post(`/api/v1/conversations/${conv}/messages`, { data: { body: "Voici une photo", photo: PHOTO } });
       await check("S07 conversation (photo envoyée)", bp, `/inbox/${conv}`);
       await check("S07 photo agrandie", bp, `/inbox/${conv}`, async () => { await bp.getByRole("button", { name: /Agrandir : Photo envoyée par/ }).first().click(); await bp.getByRole("dialog").waitFor(); });
+      // ---- agent U : offres de prix (formulaire avec erreur, en attente, vue du vendeur, acceptée, fiche avec prix convenu)
+      const offered = await apiListing(seller.request, { priceMinor: 10_000 });
+      const offerConv = (await (await buyer.request.post("/api/v1/conversations", { data: { itemId: offered.id } })).json()).conversation.id;
+      await check("S07 offre de prix (formulaire, erreur)", bp, `/inbox/${offerConv}?offer=1`, async () => { await bp.getByLabel("Ton prix en dollars").fill("1"); await bp.getByRole("button", { name: "Envoyer l'offre" }).click(); await bp.locator("#offer-err").waitFor(); });
+      const offerId = (await (await buyer.request.post(`/api/v1/conversations/${offerConv}/offers`, { data: { amountMinor: 6000, currency: "USD" } })).json()).message.offer.id;
+      await check("S07 offre de prix en attente (acheteur)", bp, `/inbox/${offerConv}`);
+      await check("S07 offre de prix en attente (vendeur)", sp, `/inbox/${offerConv}`);
+      expect((await seller.request.post(`/api/v1/offers/${offerId}/accept`, { data: {} })).status()).toBe(200);
+      await check("S07 offre de prix acceptée (acheteur)", bp, `/inbox/${offerConv}`);
+      await check("S04 annonce avec prix convenu (acheteur)", bp, `/items/${offered.id}`);
+      // ---- fin agent U
       const item3 = await apiListing(seller.request);
       const disputedId = await apiBuyAndPay(buyer.request, item3.id);
       const dsp = await buyer.request.post(`/api/v1/orders/${disputedId}/dispute`, { data: { reason: "damaged", description: "L'article est abîmé, voir les photos." } });

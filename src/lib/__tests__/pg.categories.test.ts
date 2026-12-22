@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { seedReference } from "../data/pg/seed";
 import { CATEGORY_NAMES } from "../data/seed";
 import { endTestPool, MIGRATIONS, TEST_URL, testPool } from "./pg-env";
 
@@ -15,6 +16,7 @@ suite("PostgreSQL : migration 0013_category_names", () => {
 
   it("complète les lignes existantes, sans écraser les modifications de l'équipe, et se rejoue sans changement", async () => {
     const p = await testPool();
+    await seedReference(p); // ce fichier peut passer en premier sur une base neuve : ne pas dépendre des données d'un autre
     // état « avant » : seulement le français, sauf deux retouches faites à la main
     await p.query(`update categories set name = jsonb_build_object('fr', name->>'fr')`);
     await p.query(`update categories set name = name || '{"en": "Gowns", "sw": "Nguo ndefu"}' where slug = 'robes'`);

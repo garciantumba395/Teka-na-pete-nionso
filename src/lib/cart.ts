@@ -60,6 +60,8 @@ export interface CartRow {
   sellerId: string;
   sellerName: string;
   addedAt: number;
+  /** agent U : offre acceptée et encore utilisable de ce membre sur l'article ; `priceMinor` est alors le prix convenu. */
+  offer?: { id: string; listPriceMinor: number } | null;
 }
 
 /** Assemble la vue du panier : un lot par (vendeur, devise), frais de protection recalculés sur le total du lot. */
@@ -74,7 +76,7 @@ export function buildCartView(rows: CartRow[], cfg: FeeConfig = FEES): CartView 
   const lots: CartLot[] = [...groups.values()].map((g) => {
     const sorted = [...g].sort((a, b) => a.addedAt - b.addedAt || (a.itemId < b.itemId ? -1 : 1));
     const lines: CartLine[] = sorted.map((r) => ({
-      itemId: r.itemId, title: r.title, photo: r.photo, priceMinor: r.priceMinor, currency: r.currency, addedAt: r.addedAt,
+      itemId: r.itemId, title: r.title, photo: r.photo, priceMinor: r.priceMinor, currency: r.currency, addedAt: r.addedAt, offer: r.status === "active" ? (r.offer ?? null) : null,
       available: r.status === "active",
       reason: r.status === "active" ? null : r.status === "reserved" ? "reserved" : r.status === "sold" ? "sold" : "unavailable",
     }));

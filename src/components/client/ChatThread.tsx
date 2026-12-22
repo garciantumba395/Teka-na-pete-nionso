@@ -4,10 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { INTL_LOCALE } from "@/i18n/config";
 import { useI18n } from "@/i18n/client";
 import { api, ApiError } from "./api";
+import { OfferBubble, OfferComposer } from "./OfferPanel";
 import { PhotoAttach } from "./PhotoAttach";
 import { ViewablePhoto } from "./PhotoView";
 import { useHydrated } from "./useHydrated";
-import type { ChatMessage } from "@/lib/types";
+import type { ChatMessage, OfferForm } from "@/lib/types";
 
 const POLL_MS = 4000;
 
@@ -17,13 +18,14 @@ function merge(a: ChatMessage[], b: ChatMessage[]): ChatMessage[] {
   return [...byId.values()].sort((x, y) => x.createdAt - y.createdAt);
 }
 
-export function ChatThread({ conversationId, initial, canWrite = true }: { conversationId: string; initial: ChatMessage[]; canWrite?: boolean }) {
+export function ChatThread({ conversationId, initial, canWrite = true, initialOfferForm = null, offerOpen = false }: { conversationId: string; initial: ChatMessage[]; canWrite?: boolean; initialOfferForm?: OfferForm | null; offerOpen?: boolean }) {
   const hydrated = useHydrated();
   const { t, locale } = useI18n();
   // Fuseau fixe : le serveur et le navigateur doivent afficher la même heure (sinon erreur d'hydratation).
   const timeFmt = useMemo(() => new Intl.DateTimeFormat(INTL_LOCALE[locale], { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Kinshasa" }), [locale]);
   const dayFmt = useMemo(() => new Intl.DateTimeFormat(INTL_LOCALE[locale], { day: "numeric", month: "long", timeZone: "Africa/Kinshasa" }), [locale]);
   const [messages, setMessages] = useState<ChatMessage[]>(initial);
+  const [offerForm, setOfferForm] = useState<OfferForm | null>(initialOfferForm); // agent U
   const [text, setText] = useState("");
   const [photo, setPhoto] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -31,20 +33,20 @@ export function ChatThread({ conversationId, initial, canWrite = true }: { conve
   const endRef = useRef<HTMLDivElement>(null);
   const count = useRef(initial.length);
 
-  const refresh = useCallback(async () => {
-    if (document.hidden) return;
+  const load = useCallback(async () => {
     try {
-      const r = await api<{ conversation: { messages: ChatMessage[] } }>(`/conversations/${conversationId}`);
+      const r = await api<{ conversation: { messages: ChatMessage[]; offerForm: OfferForm | null } }>(`/conversations/${conversationId}`);
       setMessages((cur) => merge(cur, r.conversation.messages));
+      setOfferForm(r.conversation.offerForm);
     } catch {
       /* réseau instable : on réessaie au prochain tour */
     }
   }, [conversationId]);
 
   useEffect(() => {
-    const t = setInterval(refresh, POLL_MS);
+    const t = setInterval(() => { if (!document.hidden) void load(); }, POLL_MS);
     return () => clearInterval(t);
-  }, [refresh]);
+  }, [load]);
 
   useEffect(() => {
     if (messages.length !== count.current) {
@@ -83,9 +85,10 @@ export function ChatThread({ conversationId, initial, canWrite = true }: { conve
           return (
             <div key={m.id} style={{ display: "contents" }}>
               {showDay && <div className="chat-day">{day}</div>}
-              <div className={`bubble ${m.kind === "system" ? "system" : m.mine ? "mine" : "theirs"}`}>
+              <div className={`bubble ${m.kind === "system" ? "system" : m.mine ? "mine" : "theirs"}${m.offer ? " has-offer" : ""}`}>
                 <span className="sr-only">{m.mine ? t("messages.from_me") : t("messages.from_them")}</span>
                 {m.photoUrl && <ViewablePhoto src={m.photoUrl} alt={t("messages.photo_alt", { name: m.senderName ?? t("messages.member_fallback") })} />}
+                {m.offer && <OfferBubble offer={m.offer} mine={m.mine} onChange={load} />}
                 {m.body && <span style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{m.body}</span>}
                 <time className="bubble-time tnum" dateTime={new Date(m.createdAt).toISOString()}>{timeFmt.format(m.createdAt)}</time>
                 {m.flagged && (
@@ -98,6 +101,12 @@ export function ChatThread({ conversationId, initial, canWrite = true }: { conve
         <div ref={endRef} />
       </div>
 
+      {canWrite && offerForm && (
+        <OfferComposer
+          conversationId={conversationId} form={offerForm} startOpen={offerOpen}
+          onSent={(m) => { setMessages((cur) => merge(cur, [m])); setOfferForm(null); }}
+        />
+      )}
       {canWrite ? (
         <form className="chat-form" onSubmit={send}>
           <div className="field" style={{ flex: 1 }}>

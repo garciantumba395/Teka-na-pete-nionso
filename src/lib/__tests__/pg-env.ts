@@ -62,5 +62,6 @@ export async function makePgEnv(overrides: Partial<PgOptions> = {}): Promise<PgE
     refunds: () => provider.refunds.length,
     sentSms: () => sms.sent,
     settleSms: () => data.__settleSms(),
+    setItemPrice: async (id, priceMinor, currency) => { await p.query(`update items set price_minor = $2, currency = $3 where id = $1`, [id, priceMinor, currency]); },
   };
 }

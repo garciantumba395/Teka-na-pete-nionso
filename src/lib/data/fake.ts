@@ -3,6 +3,7 @@ import type { CourierFeeMode } from "../fees";
 import { assertLotOrderable, buildCartView, CART_MAX_ITEMS, type CartRow } from "../cart";
 import { COURIER_FEE_MODES, FEES, payoutFee, protectionFee, shippingFee, shippingZone } from "../fees";
 import { assertTransition } from "../fsm";
+import { assertExpectedOffers, assertPending, assertProposable, offerForm, offerView, usableOffers, type OfferFacts, type StoredOfferStatus } from "../offers";
 import { coarsen, distanceKm } from "../geo";
 import { codesEqual, checkAttempt, deriveHandoverCode, hashCode, type AttemptState } from "../handover";
 import {
@@ -53,6 +54,8 @@ export interface FakeData extends DataLayer {
   __sms: SmsProvider;
   /** Attend la fin des envois SMS de notification en cours (ils ne bloquent jamais les méthodes métier). */
   __settleSms(): Promise<void>;
+  /** agent U : change le prix ou la devise d'une annonce publiée (aucune méthode publique ne le permet encore). */
+  __setItemPrice(itemId: string, priceMinor: number, currency: Currency): void;
 }
 
 interface ShipmentRec {
@@ -98,7 +101,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
   const limits = new Map<string, { start: number; count: number }>();
   const deleted = new Set<string>();
   interface ConvRec { id: string; itemId: string; buyerId: string; sellerId: string; lastMessageAt: number | null; createdAt: number }
-  interface MsgRec { id: string; convId: string; senderId: string | null; kind: "text" | "system" | "image"; body: string; flagged: boolean; readAt: number | null; createdAt: number; photoId?: string }
+  interface MsgRec { id: string; convId: string; senderId: string | null; kind: ChatMessage["kind"]; body: string; flagged: boolean; readAt: number | null; createdAt: number; photoId?: string; offerId?: string }
   interface DisputeRec { id: string; orderId: string; openedBy: string; reason: DisputeReason; description: string; status: DisputeStatus; openedAt: number; resolvedAt: number | null }
   interface NoteRec { id: string; disputeId: string; authorId: string; staff: boolean; note: string; createdAt: number }
   interface ReviewRec { id: string; orderId: string; authorId: string; targetId: string; rating: number; comment: string; createdAt: number }
@@ -125,6 +128,13 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
   // ---- agent J : lots
   const carts = new Map<string, Map<string, number>>(); // userId -> (itemId -> date d'ajout)
   // ---- fin agent J
+
+  // ---- agent U : offres de prix
+  interface OfferRec { id: string; convId: string; itemId: string; buyerId: string; amountMinor: number; currency: Currency; status: StoredOfferStatus; expiresAt: number; createdAt: number; orderId: string | null }
+  const offers = new Map<string, OfferRec>();
+  /** Prix figés à la commande (équivalent de order_items.price_minor) : commande -> article -> prix. */
+  const orderPrices = new Map<string, Map<string, number>>();
+  // ---- fin agent U
 
   // ---- agent C : notifications
   const sms = opts.sms ?? new ConsoleSmsProvider();
@@ -343,7 +353,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       ...order, viewerRole: role,
       items: order.itemIds.map((id) => {
         const it = items.get(id)!;
-        return { id, title: it.title, photo: it.photos[0] ?? null, priceMinor: it.priceMinor, currency: it.currency };
+        return { id, title: it.title, photo: it.photos[0] ?? null, priceMinor: orderPrices.get(order.id)?.get(id) ?? it.priceMinor, currency: order.currency }; // agent U : prix payé, pas le prix affiché du moment
       }),
       counterpart: profileOf(role === "buyer" ? order.sellerId : order.buyerId),
       payment: pay ? { id: pay.id, status: pay.status, method: pay.method, failureCode: pay.failureCode } : null,
@@ -371,7 +381,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
     return {
       id: c.id, itemId: c.itemId, itemTitle: it.title, itemPhoto: it.photos[0] ?? null,
       counterpart: profileOf(viewerId === c.buyerId ? c.sellerId : c.buyerId),
-      lastMessage: last ? (last.kind === "image" && !last.body ? "Photo" : last.body.slice(0, 140)) : null, lastMessageAt: c.lastMessageAt,
+      lastMessage: last ? (last.kind === "offer" ? "Offre de prix" : last.kind === "image" && !last.body ? "Photo" : last.body.slice(0, 140)) : null, lastMessageKind: last?.kind ?? null, lastMessageAt: c.lastMessageAt,
       unread: mine.filter((m) => m.senderId !== viewerId && m.readAt === null).length,
     };
   }
@@ -379,7 +389,32 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
   const chatMessage = (m: MsgRec, viewerId: string): ChatMessage => ({
     id: m.id, mine: m.senderId === viewerId, kind: m.kind, body: m.body, flagged: m.flagged, createdAt: m.createdAt,
     photoUrl: m.photoId ? privatePhotoUrl(m.photoId) : null, senderName: m.senderId ? profileOf(m.senderId).displayName : null,
+    offer: m.offerId ? offerOf(offers.get(m.offerId)!, viewerId) : null,
   });
+
+  // ---- agent U : offres de prix
+  function offerFacts(o: OfferRec): OfferFacts {
+    const it = items.get(o.itemId)!;
+    return {
+      id: o.id, conversationId: o.convId, itemId: o.itemId, buyerId: o.buyerId, amountMinor: o.amountMinor, currency: o.currency, status: o.status,
+      expiresAt: o.expiresAt, createdAt: o.createdAt, orderId: o.orderId, orderStatus: o.orderId ? (orders.get(o.orderId)?.status ?? null) : null,
+      itemStatus: it.status, itemPriceMinor: it.priceMinor, itemCurrency: it.currency,
+    };
+  }
+  const offerOf = (o: OfferRec, viewerId: string) => offerView(offerFacts(o), viewerId === o.buyerId ? "buyer" : "seller", now());
+  const convOffers = (convId: string) => [...offers.values()].filter((o) => o.convId === convId).map(offerFacts);
+  const usableOf = (buyerId: string) => usableOffers([...offers.values()].filter((o) => o.buyerId === buyerId && o.status === "accepted").map(offerFacts), now());
+  /** Offre en attente de réponse, pour le membre qui a ce rôle ; tout autre membre (tiers ou l'autre partie) = 404. */
+  function answerable(offerId: string, userId: string, role: "buyer" | "seller"): { o: OfferRec; c: ConvRec } {
+    const o = offers.get(offerId);
+    const c = o && convs.get(o.convId);
+    if (!o || !c || (role === "buyer" ? c.buyerId : c.sellerId) !== userId) throw notFound("Offre");
+    assertPending(offerFacts(o), now());
+    return { o, c };
+  }
+  const notifyOffer = (kind: "offer_received" | "offer_accepted" | "offer_declined" | "offer_withdrawn", o: OfferRec, userId: string) =>
+    void notify({ userId, kind, payload: { conversationId: o.convId, itemId: o.itemId, itemTitle: items.get(o.itemId)?.title ?? "Article" }, eventKey: `${kind}:${o.id}` });
+  // ---- fin agent U
 
   // ---- agent A : annulation encadrée
   const reqsOf = (orderId: string) => cancelReqs.filter((r) => r.orderId === orderId).sort((a, b) => b.requestedAt - a.requestedAt);
@@ -469,12 +504,15 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
 
   // ---- agent J : lots
   function cartView(userId: string) {
+    const usable = usableOf(userId); // agent U
     const rows: CartRow[] = [];
     for (const [itemId, addedAt] of carts.get(userId) ?? []) {
       const it = items.get(itemId);
       if (!it) continue;
+      const offer = usable.get(itemId);
       rows.push({
-        itemId, title: it.title, photo: it.photos[0] ?? null, priceMinor: it.priceMinor, currency: it.currency, status: it.status,
+        offer: offer ? { id: offer.id, listPriceMinor: it.priceMinor } : null,
+        itemId, title: it.title, photo: it.photos[0] ?? null, priceMinor: offer?.amountMinor ?? it.priceMinor, currency: it.currency, status: it.status,
         sellerId: it.sellerId, sellerName: users.get(it.sellerId)?.displayName ?? "Membre", addedAt,
       });
     }
@@ -487,6 +525,9 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
     __sms: sms,
     async __settleSms() {
       while (smsInFlight.size) await Promise.all([...smsInFlight]);
+    },
+    __setItemPrice(itemId, priceMinor, currency) {
+      Object.assign(items.get(itemId)!, { priceMinor, currency });
     },
     __ledger: () => ledger,
     __pendingEvents: () => [...queue],
@@ -753,8 +794,12 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       if (list.some((x) => !x)) throw notFound("Article");
       // Ordre fixe (par identifiant) : même article de référence pour le devis de livraison que la couche PostgreSQL.
       const its = (list as Item[]).sort((a, b) => (a.id < b.id ? -1 : 1));
+      // ---- agent U : le prix convenu remplace le prix affiché, pour cet acheteur et ces articles seulement
+      const usable = new Map([...usableOf(buyerId)].filter(([itemId]) => ids.includes(itemId)));
+      const priceOf = (i: Item) => usable.get(i.id)?.amountMinor ?? i.priceMinor;
       // Réservation atomique : toutes les règles du lot sont vérifiées, puis tous les articles sont réservés, sans point d'attente entre les deux.
-      const { currency, itemsMinor } = assertLotOrderable(buyerId, its, FEES);
+      const { currency, itemsMinor } = assertLotOrderable(buyerId, its.map((i) => ({ ...i, priceMinor: priceOf(i) })), FEES);
+      assertExpectedOffers(input.offerIds, usable);
       const fee = protectionFee(itemsMinor, currency);
       // ---- agent D : livraison par coursier (commune de l'acheteur + repère obligatoires, frais selon la grille)
       let shippingMinor = 0;
@@ -774,6 +819,8 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
         paymentExpiresAt: now() + FEES.orderPaymentTtlMs, paidAt: null, deliveredAt: null, completedAt: null, cancelledAt: null, createdAt: now(),
       };
       orders.set(order.id, order);
+      orderPrices.set(order.id, new Map(its.map((i) => [i.id, priceOf(i)]))); // agent U
+      for (const o of usable.values()) offers.get(o.id)!.orderId = order.id; // agent U : offre consommée
       for (const i of its) {
         i.status = "reserved";
         openItem.set(i.id, order.id);
@@ -1046,11 +1093,17 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
     },
 
     async getConversation(conversationId, viewerId) {
+      await api.expireUnpaidOrders(); // agent U : une commande expirée rend l'offre utilisable
       const c = loadConv(conversationId, viewerId);
       const mine = messages.filter((m) => m.convId === c.id);
       for (const m of mine) if (m.senderId !== viewerId && m.readAt === null) m.readAt = now();
-      for (const n of notifs) if (n.userId === viewerId && n.groupKey === `conv:${c.id}` && n.readAt === null) n.readAt = now(); // agent C : ouvrir la conversation lit sa notification
-      return { ...convSummary(c, viewerId), messages: mine.map((m) => chatMessage(m, viewerId)) };
+      for (const n of notifs) if (n.userId === viewerId && (n.groupKey === `conv:${c.id}` || (n.kind.startsWith("offer_") && n.payload.conversationId === c.id)) && n.readAt === null) n.readAt = now(); // agent C : ouvrir la conversation lit sa notification
+      const it = items.get(c.itemId)!;
+      const role = viewerId === c.buyerId ? "buyer" : "seller";
+      return {
+        ...convSummary(c, viewerId), messages: mine.map((m) => chatMessage(m, viewerId)),
+        offerForm: offerForm({ role, itemStatus: it.status, priceMinor: it.priceMinor, currency: it.currency, counterpartGone: deleted.has(role === "buyer" ? c.sellerId : c.buyerId), current: convOffers(c.id) }, now()),
+      };
     },
 
     async sendMessage(conversationId, senderId, body) {
@@ -1661,6 +1714,53 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
         .map((it) => toCard(it, undefined, userId));
     },
     // ---- fin agent H
+
+    // ---- agent U : offres de prix
+    async proposeOffer(conversationId, buyerId, input) {
+      await api.expireUnpaidOrders();
+      const c = loadConv(conversationId, buyerId);
+      if (c.sellerId === buyerId) throw new AppError("OWN_ITEM", "C'est ton annonce : tu ne peux pas te faire une offre.", 409);
+      if (deleted.has(c.sellerId)) throw new AppError("MEMBER_DELETED", "Ce membre a supprimé son compte.", 409);
+      const it = items.get(c.itemId)!;
+      assertProposable(it, convOffers(c.id), input, now());
+      const t = now();
+      for (const x of offers.values()) if (x.convId === c.id && x.status === "pending") x.status = "expired"; // échue ou caduque : elle laisse la place
+      const o: OfferRec = { id: randomUUID(), convId: c.id, itemId: c.itemId, buyerId, amountMinor: input.amountMinor, currency: it.currency, status: "pending", expiresAt: t + FEES.offers.pendingTtlMs, createdAt: t, orderId: null };
+      offers.set(o.id, o);
+      const m: MsgRec = { id: randomUUID(), convId: c.id, senderId: buyerId, kind: "offer", body: "", flagged: false, readAt: null, createdAt: t, offerId: o.id };
+      messages.push(m);
+      c.lastMessageAt = t;
+      notifyOffer("offer_received", o, c.sellerId);
+      return chatMessage(m, buyerId);
+    },
+    async acceptOffer(offerId, sellerId) {
+      await api.expireUnpaidOrders();
+      const { o, c } = answerable(offerId, sellerId, "seller");
+      if (items.get(o.itemId)!.status !== "active") throw new AppError("ITEM_UNAVAILABLE", "Cet article n'est plus disponible.", 409);
+      if (deleted.has(c.buyerId)) throw new AppError("MEMBER_DELETED", "Ce membre a supprimé son compte.", 409);
+      o.status = "accepted";
+      o.expiresAt = now() + FEES.offers.acceptedTtlMs;
+      notifyOffer("offer_accepted", o, c.buyerId);
+      return offerOf(o, sellerId);
+    },
+    async declineOffer(offerId, sellerId) {
+      const { o, c } = answerable(offerId, sellerId, "seller");
+      o.status = "declined";
+      notifyOffer("offer_declined", o, c.buyerId);
+      return offerOf(o, sellerId);
+    },
+    async withdrawOffer(offerId, buyerId) {
+      const { o, c } = answerable(offerId, buyerId, "buyer");
+      o.status = "withdrawn";
+      notifyOffer("offer_withdrawn", o, c.sellerId);
+      return offerOf(o, buyerId);
+    },
+    async getUsableOffer(itemId, buyerId) {
+      await api.expireUnpaidOrders();
+      const o = usableOf(buyerId).get(itemId);
+      return o && o.itemStatus === "active" ? offerView(o, "buyer", now()) : null;
+    },
+    // ---- fin agent U
   };
 
   return api;

@@ -15,6 +15,7 @@ export async function POST(req: Request) {
       deliveryMethod: body.deliveryMethod,
       deliveryAreaId: body.deliveryAreaId ?? null,
       deliveryLandmark: body.deliveryLandmark ?? null,
+      offerIds: body.offerIds, // agent U : identifiants seulement, jamais un prix
     });
     return json({ order: { id: order.id, status: order.status, totalMinor: order.totalMinor, currency: order.currency } }, 201);
   });

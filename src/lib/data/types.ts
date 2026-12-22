@@ -30,6 +30,7 @@ import type {
   User,
   Wallet,
   Currency,
+  OfferView,
   DeliveryMethod,
   ShippingQuote,
   CartView,
@@ -83,7 +84,11 @@ export interface DataLayer {
   // Commandes et paiement
   createOrder(
     buyerId: string,
-    input: { itemIds: string[]; deliveryMethod: DeliveryMethod; deliveryAreaId?: string | null; deliveryLandmark?: string | null },
+    /**
+     * Le serveur applique TOUT SEUL le prix convenu aux articles pour lesquels l'acheteur a une offre acceptée utilisable.
+     * `offerIds` (facultatif) : offres que l'écran affiche ; si l'une n'est plus utilisable, 409 OFFER_UNAVAILABLE et rien n'est créé.
+     */
+    input: { itemIds: string[]; deliveryMethod: DeliveryMethod; deliveryAreaId?: string | null; deliveryLandmark?: string | null; offerIds?: string[] },
   ): Promise<Order>;
   getOrder(orderId: string, viewerId: string): Promise<OrderView>;
   listMyOrders(userId: string): Promise<OrderView[]>;
@@ -252,4 +257,19 @@ export interface DataLayer {
   /** Annonces actives récentes correspondant à une marque OU une taille suivie, hors annonces du membre. 12 au plus. */
   listForYou(userId: string, opts?: { limit?: number }): Promise<ItemCard[]>;
   // ---- fin agent H
+
+  // ---- agent U : offres de prix (règles et décisions : src/lib/offers.ts)
+  /**
+   * Acheteur : propose un prix dans SA conversation. Tiers = 404 ; vendeur = 409 OWN_ITEM ; annonce réservée, vendue ou retirée = 409 ;
+   * offre déjà en attente ou acceptée = 409 ; montant hors bornes ou autre devise = 422. Prévient le vendeur (sans SMS).
+   */
+  proposeOffer(conversationId: string, buyerId: string, input: { amountMinor: number; currency: Currency }): Promise<ChatMessage>;
+  /** Vendeur : l'acheteur peut commander à ce prix pendant `offers.acceptedTtlMs`. Tout autre membre = 404 ; annonce indisponible = 409. */
+  acceptOffer(offerId: string, sellerId: string): Promise<OfferView>;
+  declineOffer(offerId: string, sellerId: string): Promise<OfferView>;
+  /** Acheteur : retire son offre en attente. */
+  withdrawOffer(offerId: string, buyerId: string): Promise<OfferView>;
+  /** Offre acceptée que CE membre peut utiliser maintenant sur cet article, sinon null. */
+  getUsableOffer(itemId: string, buyerId: string): Promise<OfferView | null>;
+  // ---- fin agent U
 }

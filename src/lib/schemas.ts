@@ -44,6 +44,8 @@ export const orderCreate = z.object({
   deliveryMethod: z.enum(["hand_delivery", "courier", "relay_point"]).default("hand_delivery"),
   deliveryAreaId: uuid.nullish(),
   deliveryLandmark: line(200).nullish(),
+  /** agent U : identifiants des offres affichées à l'acheteur. Jamais un prix : le serveur le relit dans sa base. */
+  offerIds: z.array(uuid).max(20).optional(),
 });
 export const shipOrder = z.object({
   courierName: line(80).pipe(z.string().trim().min(2, "Indique le nom du coursier.")),
@@ -142,6 +144,12 @@ export function parseId(raw: string, what = "Ressource"): string {
   return r.data;
 }
 
+// ---- agent U : offres de prix
+export const offerCreate = z.object({
+  amountMinor: z.number({ message: "Indique un montant valide." }).int("Indique un montant valide.").positive("Indique un montant valide."),
+  currency,
+}).strict();
+// ---- fin agent U
 // ---- agent J : lots
 export const cartItem = z.object({ itemId: uuid });
 // ---- fin agent J

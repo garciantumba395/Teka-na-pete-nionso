@@ -9,6 +9,7 @@ import { StartChatButton } from "@/components/client/StartChatButton";
 import { Icon } from "@/components/icons";
 import { AppBar, Avatar, Banner, PriceTag, Stars } from "@/components/ui";
 import { getData } from "@/lib/data";
+import { formatDateTime } from "@/lib/datetime";
 import { formatMoney } from "@/lib/money";
 import { currentUser } from "@/lib/session";
 import { getT } from "@/i18n/server";
@@ -34,6 +35,8 @@ export default async function ItemPage({ params }: Props) {
   const inCart = me ? (await getData().getCart(me.id)).lots.some((l) => l.lines.some((x) => x.itemId === item.id)) : false; // ---- agent J
 
   const own = me?.id === item.sellerId;
+  const offer = me && !own ? await getData().getUsableOffer(item.id, me.id) : null; // ---- agent U : prix convenu de CE membre
+  const payPriceMinor = offer?.protectedPriceMinor ?? item.protectedPriceMinor;
   const available = item.status === "active";
   const condition = t(`catalog.condition_${item.condition}`);
   const categoryNames = (item as { categoryNames?: Category["names"] }).categoryNames; // renseigné par la couche de données (agent P)
@@ -81,6 +84,13 @@ export default async function ItemPage({ params }: Props) {
               )}
             </div>
 
+            {offer && (
+              <Banner kind="ok" title={t("offers.item_title", { amount: formatMoney(offer.amountMinor, offer.currency, locale) })}>
+                {" "}{t("offers.item_body", { date: formatDateTime(offer.expiresAt, locale), total: formatMoney(offer.protectedPriceMinor, offer.currency, locale) })}
+              </Banner>
+            )}
+            {available && !own && !offer && <div style={{ justifySelf: "start" }}><StartChatButton itemId={item.id} label={t("offers.propose")} className="btn btn-secondary" query="?offer=1" /></div>}
+
             <dl className="kv" aria-label={t("catalog.details_label")}>
               {facts.map(([k, v]) => (
                 <div key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v}</dd></div>
@@ -101,7 +111,7 @@ export default async function ItemPage({ params }: Props) {
 
             {!own && <Link href={`/report?type=item&id=${item.id}`} className="btn btn-ghost" style={{ justifySelf: "start" }}>{t("catalog.report_listing")}</Link>}
             {available && !own ? (
-              <DeliveryPicker itemId={item.id} currency={item.currency} protectedPriceMinor={item.protectedPriceMinor} />
+              <DeliveryPicker itemId={item.id} currency={item.currency} protectedPriceMinor={payPriceMinor} />
             ) : (
               <Banner kind="info" title={t("catalog.handover_title")}>
                 {t("catalog.handover_body")}
@@ -118,7 +128,7 @@ export default async function ItemPage({ params }: Props) {
         <div className="cta-bar cta-bar-3">
           <div className="cta-sec"><StartChatButton itemId={item.id} label={t("catalog.write")} /></div>
           <div className="cta-sec"><AddToCartButton itemId={item.id} inCart={inCart} /></div>
-          <BuyButton itemId={item.id} label={t("catalog.buy", { price: formatMoney(item.protectedPriceMinor, item.currency, locale) })} />
+          <BuyButton itemId={item.id} offerId={offer?.id} label={t("catalog.buy", { price: formatMoney(payPriceMinor, item.currency, locale) })} />
         </div>
       )}
     </div>

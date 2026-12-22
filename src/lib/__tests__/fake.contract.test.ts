@@ -18,5 +18,6 @@ defineContract("couche factice", async () => {
     refunds: () => data.__provider.refunds.length,
     sentSms: () => sms.sent,
     settleSms: () => data.__settleSms(),
+    setItemPrice: async (id, priceMinor, currency) => data.__setItemPrice(id, priceMinor, currency),
   };
 });
