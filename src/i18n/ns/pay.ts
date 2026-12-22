@@ -8,6 +8,7 @@ export default defineNamespace({
   fr: {
     failure_insufficient: "Solde insuffisant sur ton compte mobile money.",
     failure_refused: "Le paiement a été refusé.",
+    failure_amount: "Le montant reçu ne correspond pas à la commande. Ne paie pas de nouveau et contacte l'assistance.",
     pending_title: "Valide le paiement sur ton téléphone",
     pending_body: "Entre ton code secret quand le message apparaît. Ne ferme pas cette page, elle se met à jour toute seule.",
     reserved: "Article réservé encore",
@@ -22,6 +23,7 @@ export default defineNamespace({
   en: {
     failure_insufficient: "Not enough balance on your mobile money account.",
     failure_refused: "The payment was declined.",
+    failure_amount: "The amount received does not match the order. Don't pay again, contact support.",
     pending_title: "Approve the payment on your phone",
     pending_body: "Enter your secret code when the message appears. Don't close this page, it updates by itself.",
     reserved: "Item held for another",

@@ -8,12 +8,12 @@ import type { CollectionRequest, PayoutRequest, PaymentProvider } from "./provid
 export class FakeMobileMoneyProvider implements PaymentProvider {
   readonly name = "fake";
   private n = 0;
-  private msisdnByRef = new Map<string, string>();
+  private collections = new Map<string, CollectionRequest>();
   refunds: { providerRef: string; amountMinor: number }[] = [];
 
   async initiateCollection(req: CollectionRequest) {
     const providerRef = `fake_col_${++this.n}_${req.paymentId.slice(0, 8)}`;
-    this.msisdnByRef.set(providerRef, req.msisdn);
+    this.collections.set(providerRef, req);
     return { providerRef };
   }
 
@@ -28,10 +28,10 @@ export class FakeMobileMoneyProvider implements PaymentProvider {
 
   /** Comme l'endpoint d'état d'un vrai PSP : le résultat est déjà connu. */
   async getCollection(providerRef: string) {
-    const msisdn = this.msisdnByRef.get(providerRef);
-    if (!msisdn) return { status: "pending" as const };
-    return FakeMobileMoneyProvider.outcomeFor(msisdn) === "succeeded"
-      ? { status: "succeeded" as const }
+    const req = this.collections.get(providerRef);
+    if (!req) return { status: "pending" as const };
+    return FakeMobileMoneyProvider.outcomeFor(req.msisdn) === "succeeded"
+      ? { status: "succeeded" as const, amountMinor: req.amountMinor, currency: req.currency }
       : { status: "failed" as const, failureCode: "INSUFFICIENT_FUNDS" };
   }
 

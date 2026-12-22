@@ -91,7 +91,7 @@ test.describe("SEC Sécurité", () => {
   });
 
   test("SEC-6 webhook : sans signature, signature fausse, corps modifié → 401 ; référence inconnue → 409", async ({ request }) => {
-    const body = JSON.stringify({ eventId: `evt-${Date.now()}`, type: "collection.succeeded", providerRef: "ref-inconnue" });
+    const body = JSON.stringify({ eventId: `evt-${Date.now()}`, type: "collection.succeeded", providerRef: "ref-inconnue", amountMinor: 1000, currency: "USD" });
     const url = "/api/v1/webhooks/psp/fake";
     const h = { "content-type": "application/json" };
     expect((await request.post(url, { data: body, headers: h })).status()).toBe(401);
@@ -100,6 +100,9 @@ test.describe("SEC Sécurité", () => {
     const unknown = await request.post(url, { data: body, headers: { ...h, "x-signature": signPayload(body) } });
     expect(unknown.status()).toBe(409);
     expect((await unknown.json()).error.code).toBe("UNKNOWN_REFERENCE");
+    // un encaissement annoncé sans montant ni devise est refusé, même bien signé
+    const noAmount = JSON.stringify({ eventId: `evt-sans-${Date.now()}`, type: "collection.succeeded", providerRef: "ref-inconnue" });
+    expect((await request.post(url, { data: noAmount, headers: { ...h, "x-signature": signPayload(noAmount) } })).status()).toBe(422);
     expect((await request.post("/api/v1/webhooks/psp/inconnu", { data: body, headers: h })).status()).toBe(404);
   });
 

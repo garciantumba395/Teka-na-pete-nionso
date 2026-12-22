@@ -244,6 +244,32 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
         expect((await env.ledger()).length).toBe(n);
         expect(await account("order_escrow")).toBe(-o.totalMinor); // encaissé une seule fois
       });
+      it("webhook au mauvais montant ou à la mauvaise devise : rien n'est encaissé ; le bon montant passe ensuite", async () => {
+        const m = (await data.getUser(S("user-marie")))!;
+        const buyer = await signup("0821000071", "Acheteur Montant");
+        const item = await listing(m.id);
+        const o = await data.createOrder(buyer.id, { itemIds: [item.id], deliveryMethod: "hand_delivery" });
+        await data.startPayment(o.id, buyer.id, { method: "mpesa", msisdn: "0821000071", idempotencyKey: "montant-1" });
+        const [ev] = await env.pendingEvents();
+        expect(ev).toMatchObject({ amountMinor: o.totalMinor, currency: o.currency });
+        const before = (await env.ledger()).length;
+        const wrong = [
+          { amountMinor: o.totalMinor - 1 },
+          { amountMinor: o.totalMinor + 1 },
+          { currency: o.currency === "USD" ? ("CDF" as const) : ("USD" as const) },
+          { amountMinor: undefined },
+          { currency: undefined },
+        ];
+        for (const [i, w] of wrong.entries()) {
+          await data.handleProviderEvent({ ...ev, ...w, eventId: `faux-montant-${i}` });
+          expect((await data.getOrder(o.id, buyer.id)).status).toBe("pending_payment");
+          expect(await data.getPayment(o.id, buyer.id)).toMatchObject({ status: "failed", failureCode: "AMOUNT_MISMATCH" });
+          expect((await env.ledger()).length).toBe(before);
+        }
+        await data.handleProviderEvent(ev);
+        expect((await data.getOrder(o.id, buyer.id)).status).toBe("paid");
+        expect(await account("order_escrow")).toBe(-o.totalMinor);
+      });
       it("paiement tardif après expiration : remboursé automatiquement, l'argent n'est jamais gardé", async () => {
         const m = (await data.getUser(S("user-marie")))!;
         const buyer = await signup("0821000008", "Acheteur H");

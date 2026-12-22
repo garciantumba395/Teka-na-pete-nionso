@@ -49,6 +49,9 @@ export async function seedReference(pool: Pool): Promise<void> {
 export async function seedDemo(pool: Pool, now: number = Date.now()): Promise<void> {
   if (process.env.NODE_ENV === "production") throw new Error("Les données de démonstration sont interdites en production.");
   const users = seedUsers(now);
+  // Seconde garde, indépendante de NODE_ENV (souvent absent d'un terminal) : jamais dans une base qui a de vrais membres.
+  const real = await pool.query(`select 1 from profiles where not (id = any($1::uuid[])) limit 1`, [users.map((u) => u.id)]);
+  if (real.rowCount) throw new Error("Refusé : cette base contient des membres qui ne sont pas de démonstration.");
   for (const u of users) {
     await pool.query(
       `insert into profiles (id, phone, phone_verified_at, display_name, bio, area_id, verification_level, rating_avg, rating_count, created_at, role)

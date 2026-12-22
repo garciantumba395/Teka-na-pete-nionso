@@ -295,6 +295,14 @@ export interface ProviderEvent {
   type: "collection.succeeded" | "collection.failed" | "payout.succeeded" | "payout.failed";
   providerRef: string;
   failureCode?: string;
+  /** Montant et devise annoncés par le fournisseur. Obligatoires pour un encaissement réussi : absents = refusés. */
+  amountMinor?: number;
+  currency?: Currency;
+}
+
+/** Vrai si le fournisseur annonce exactement le montant et la devise attendus. */
+export function amountMatches(ev: ProviderEvent, expected: { amountMinor: number; currency: string }): boolean {
+  return ev.amountMinor === expected.amountMinor && ev.currency === expected.currency;
 }
 
 /**

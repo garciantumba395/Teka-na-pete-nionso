@@ -116,7 +116,7 @@ npm run test:pg                                       # 131 tests, sur une base 
 ```
 
 - Les migrations sont **en avant seulement** : modifier une migration déjà appliquée est refusé (somme de contrôle). On écrit une nouvelle migration. Toute nouvelle table doit recevoir `enable row level security` dans sa migration.
-- Ne **jamais** lancer `db:seed-demo` en production (il refuse de s'exécuter si `NODE_ENV=production`).
+- Ne **jamais** lancer `db:seed-demo` en production (il refuse si `NODE_ENV=production` ou si la base contient de vrais membres ; une base neuve et vide n'est protégée que par `NODE_ENV`).
 
 ## Risques ouverts (non traités)
 

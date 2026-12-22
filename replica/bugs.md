@@ -16,6 +16,8 @@ Build testé : `a00bebe` (corrections) ; défauts constatés sur le build préc�
 | BUG-010 | S4 | Un brouillon au titre trop long est accepté en couche factice, refusé par PostgreSQL | F01-E3 (PG) | corrigé `a00bebe` |
 
 | BUG-011 | S3 | Deux commandes avec la même clé d'idempotence en même temps : erreur interne au lieu d'un 409 | pg.idempotency (PG) | corrigé `f2db72c` |
+| BUG-012 | S1 latent | Webhook de paiement ou de retrait accepté quel que soit le montant annoncé | contrat « mauvais montant » (deux couches), pg.specific, SEC-6 | corrigé (22 déc.) |
+| BUG-013 | S3 | `seed-demo` ne se protégeait que par `NODE_ENV` | pg.specific « données de démonstration » | corrigé (22 déc.) |
 
 **Aucun S1 ouvert. Aucun défaut ouvert.**
 
@@ -80,6 +82,17 @@ Attendu : un paiement accepté, l'autre refusé en 409 `IDEMPOTENCY_CONFLICT`. R
 Correction : l'INSERT intercepte `23505` et répond 409. Le test répète la course 25 fois et échoue sans la correction (vérifié).
 Origine côté test : `apiPay` fabriquait ses clés avec `Date.now()` et un compteur par processus : deux workers produisaient la même clé. Corrigé (UUID).
 
+### BUG-012 : montant du paiement jamais comparé à celui de la commande
+- Gravité : **S1 latent** : sans effet avec le fournisseur factice, il aurait permis d'obtenir un article en payant moins avec un vrai PSP.
+Étapes : envoyer un événement signé `collection.succeeded` d'un autre montant, d'une autre devise, ou sans montant.
+Attendu : commande non payée. Réel : commande « payée » et séquestre crédité du total ; même chose pour un retrait marqué « payé ».
+Correction : montant et devise exigés sur tout événement `*.succeeded` (422 sinon) et comparés à l'attendu, y compris au rattrapage. Écart : paiement `failed` / `AMOUNT_MISMATCH`, retrait laissé « en traitement », aucune écriture au grand livre, trace `provider_amount_mismatch` dans `audit_log`. Le bon événement reste accepté ensuite.
+Reste à faire : écran d'assistance pour ces écarts ; d'ici là, requête sur `audit_log`. L'argent reçu à tort est à rembourser à la main chez le PSP.
+
+### BUG-013 : données de démonstration possibles dans une base réelle
+- Gravité : **S3**. Lancé sans `NODE_ENV=production` avec l'adresse de la base de production, `seed-demo` y créait de faux membres et des comptes d'assistance connus.
+Correction : refus si la base contient un membre qui n'est pas de démonstration. Limite : une base de production encore **vide** n'est protégée que par `NODE_ENV`.
+
 ---
 
 ## À vérifier (non reproduit, pas des défauts)
@@ -89,9 +102,7 @@ Origine côté test : `apiPay` fabriquait ses clés avec `Date.now()` et un comp
 - **Mode des frais de livraison** : réglage global avec cache de 30 s : un autre processus peut garder l'ancien mode jusqu'à 30 s ; appliqué à la libération, pas à la commande. Les commandes déjà libérées en mode plateforme restent dues après un retour au mode vendeur.
 - **Instabilité sous charge** : plusieurs tests e2e (B-H2, F03-H1, F03-E1, X-1, F02-E2…) ont échoué par intermittence quand 5 agents faisaient tourner leurs suites en même temps (charge machine de 12 à 24). Sur une machine calme : 0 échec sur deux passages complets. Pas de cause application établie.
 
-- **Montant non vérifié sur les webhooks de paiement** (relevé par lecture du code, non reproduit) : l'événement du PSP ne porte ni montant ni devise (`src/lib/schemas.ts` webhookEvent) ; avec un vrai PSP, un encaissement d'un montant erroné serait accepté. À corriger AVANT de brancher un fournisseur (S2 latent).
 - **Route de webhook limitée au fournisseur factice** (`src/app/api/v1/webhooks/psp/[provider]/route.ts`) : à étendre en même temps que l'adaptateur.
-- **`seed-demo` ne se protège que par `NODE_ENV`** du shell qui le lance : lancé depuis un poste avec la `DATABASE_URL` de production et sans `NODE_ENV=production`, il s'exécuterait. À durcir (S3 latent).
 - **Suppression de compte** : numéros mobile money (`payments`, `payouts`), messages, photos privées et avis restent en base : à trancher avec le juriste (dossier 3).
 - **SMS n° 2** : « d'être payée » contient un caractère hors alphabet GSM standard, le message passe probablement en deux segments (coût) : à confirmer avec le fournisseur.
 - **Photos HEIC (iPhone)** : aucune gestion explicite ; à tester sur un vrai iPhone.

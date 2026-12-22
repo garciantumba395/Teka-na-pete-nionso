@@ -33,7 +33,13 @@ export interface PaymentProvider {
    * Interroge l'état d'un encaissement (rattrapage quand un webhook se perd).
    * Optionnel : un fournisseur qui n'expose pas cette fonction est rattrapé par le rapprochement quotidien.
    */
-  getCollection?(providerRef: string): Promise<{ status: "pending" | "succeeded" | "failed"; failureCode?: string }>;
+  getCollection?(providerRef: string): Promise<{
+    status: "pending" | "succeeded" | "failed";
+    failureCode?: string;
+    /** Obligatoires si « succeeded » : montant réellement encaissé, comparé à celui de la commande. */
+    amountMinor?: number;
+    currency?: Currency;
+  }>;
 }
 
 const SECRET = process.env.PSP_WEBHOOK_SECRET ?? "dev-only-webhook-secret-change-me";

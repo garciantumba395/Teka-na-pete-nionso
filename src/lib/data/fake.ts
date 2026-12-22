@@ -19,7 +19,7 @@ import {
 import { ConsoleSmsProvider, type SmsProvider } from "../sms/provider";
 import { FakeMobileMoneyProvider } from "../payments/fake-provider";
 import {
-  AppError, type Area, type Category, type ChatMessage, type ConversationSummary, type CourierDue, type Currency, type DisputeNote, type DisputeOutcome, type DisputeReason, type DisputeStatus, type DisputeSummary, type DisputeView, type ReportAction, type ReportReason, type ReportStatus, type ReportTarget, type ReportView, type Review, type UserRole, type Item, type ItemCard, type ItemDetail, type ItemQuery, type LedgerEntry, type Order, type OrderAction, type OrderView, type CancelRequestStatus, type Payment, type PaymentMethod, type Payout, type DisputeEvidence,
+  AppError, amountMatches, type Area, type Category, type ChatMessage, type ConversationSummary, type CourierDue, type Currency, type DisputeNote, type DisputeOutcome, type DisputeReason, type DisputeStatus, type DisputeSummary, type DisputeView, type ReportAction, type ReportReason, type ReportStatus, type ReportTarget, type ReportView, type Review, type UserRole, type Item, type ItemCard, type ItemDetail, type ItemQuery, type LedgerEntry, type Order, type OrderAction, type OrderView, type CancelRequestStatus, type Payment, type PaymentMethod, type Payout, type DisputeEvidence,
   type ProviderEvent, type PublicProfile, type User, type Wallet,
   type ShipmentEventKind, type ShipmentStatus, type ShipmentView, type ShippingQuote,
 } from "../types";
@@ -821,7 +821,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       pay.providerRef = providerRef;
       pay.status = "pending_user";
       const ok = FakeMobileMoneyProvider.outcomeFor(msisdn) === "succeeded";
-      schedule({ eventId: `evt_${randomUUID()}`, type: ok ? "collection.succeeded" : "collection.failed", providerRef, failureCode: ok ? undefined : "INSUFFICIENT_FUNDS" });
+      schedule({ eventId: `evt_${randomUUID()}`, type: ok ? "collection.succeeded" : "collection.failed", providerRef, amountMinor: pay.amountMinor, currency: pay.currency, failureCode: ok ? undefined : "INSUFFICIENT_FUNDS" });
       return pay;
     },
 
@@ -974,6 +974,13 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
           pay.failureCode = ev.failureCode ?? "DECLINED";
           return { duplicate: false };
         }
+        if (!amountMatches(ev, pay)) {
+          // Jamais d'encaissement à un autre montant que celui de la commande : à rapprocher à la main avec le fournisseur.
+          pay.status = "failed";
+          pay.failureCode = "AMOUNT_MISMATCH";
+          console.error("[pay] montant annoncé différent du montant attendu", pay.id);
+          return { duplicate: false };
+        }
         pay.status = "succeeded";
         if (order.status === "pending_payment") {
           setOrderStatus(order, "paid");
@@ -1000,6 +1007,10 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       const payout = [...payouts.values()].find((p) => p.providerRef === ev.providerRef);
       if (!payout) return { duplicate: false };
       if (payout.status === "paid" || payout.status === "failed") return { duplicate: true };
+      if (ev.type === "payout.succeeded" && !amountMatches(ev, payout)) {
+        console.error("[payout] montant annoncé différent du montant attendu", payout.id);
+        return { duplicate: false }; // reste « en traitement »
+      }
       if (ev.type === "payout.succeeded") {
         payout.status = "paid";
         payout.paidAt = now();
@@ -1338,7 +1349,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       payout.providerRef = providerRef;
       payout.status = "processing";
       const ok = FakeMobileMoneyProvider.outcomeFor(msisdn) === "succeeded";
-      schedule({ eventId: `evt_${randomUUID()}`, type: ok ? "payout.succeeded" : "payout.failed", providerRef, failureCode: ok ? undefined : "ACCOUNT_BLOCKED" });
+      schedule({ eventId: `evt_${randomUUID()}`, type: ok ? "payout.succeeded" : "payout.failed", providerRef, amountMinor: payout.amountMinor, currency: payout.currency, failureCode: ok ? undefined : "ACCOUNT_BLOCKED" });
       return payout;
     },
 

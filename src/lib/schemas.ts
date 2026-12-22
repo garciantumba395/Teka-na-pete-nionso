@@ -101,7 +101,9 @@ export const webhookEvent = z.object({
   type: z.enum(["collection.succeeded", "collection.failed", "payout.succeeded", "payout.failed"]),
   providerRef: z.string().min(1).max(200),
   failureCode: z.string().max(100).optional(),
-});
+  amountMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  currency: z.enum(["CDF", "USD"]).optional(),
+}).refine((e) => !e.type.endsWith(".succeeded") || (e.amountMinor !== undefined && e.currency !== undefined), { message: "Requête invalide.", path: ["amountMinor"] });
 // ---- agent C : notifications
 export const notificationPrefsPatch = z.object({
   orders: z.boolean({ message: "Valeur invalide." }).optional(),

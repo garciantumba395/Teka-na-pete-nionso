@@ -120,7 +120,7 @@ Fichier : src/lib/payments/provider.ts:26-37. Le métier ne connaît que ceci ; 
 | `providerRef` | référence rendue par `initiateCollection` / `initiatePayout` |
 | `failureCode` | optionnel, 100 caractères max ; défaut `DECLINED` (collecte) et `FAILED` (sortant) (data.ts:1109, 1134) |
 
-L'adaptateur doit **traduire** le message natif du PSP vers ce format. Le schéma n'a ni montant, ni devise, ni horodatage.
+L'adaptateur doit **traduire** le message natif du PSP vers ce format. `amountMinor` et `currency` sont **obligatoires** sur `collection.succeeded` et `payout.succeeded` (422 sinon) et comparés à l'attendu ; pas d'horodatage. `getCollection` doit aussi renvoyer le montant et la devise.
 
 **Signature des webhooks aujourd'hui** : `POST /api/v1/webhooks/psp/[provider]` (route.ts). Elle n'accepte que `provider === "fake"` (route.ts:12), lit le corps **brut**, vérifie l'en-tête `x-signature` = HMAC-SHA256 hexadécimal du corps avec `PSP_WEBHOOK_SECRET`, en comparaison à temps constant (provider.ts:41-50), puis valide avec zod. Elle répond 409 si la référence est inconnue, pour que le PSP rejoue (route.ts:24). **Un vrai PSP a son propre schéma de signature** : il faut une vérification propre à chaque fournisseur (en-tête, algorithme, contenu signé, horodatage éventuel), à écrire avec l'adaptateur, et élargir la liste blanche de la ligne 12.
 
@@ -129,7 +129,7 @@ L'adaptateur doit **traduire** le message natif du PSP vers ce format. Le schém
 **Ce que fait le faux fournisseur** (src/lib/payments/fake-provider.ts) : aucun appel réseau ; numéro finissant par « 00 » = refus `INSUFFICIENT_FUNDS`, tout autre = succès (l.38-39) ; `refund` enregistre dans une liste et rend `ok: true` ; `getCollection` répond tout de suite ; **le webhook est déclenché par le code lui-même** après un délai (`providerDelayMs: 3000`, src/lib/data/index.ts:20) via `provider instanceof FakeMobileMoneyProvider` (pg/data.ts:941-944). Un vrai adaptateur n'y passe pas. Interdit en production (config.ts:23-24).
 
 **Écarts entre le faux fournisseur et la réalité** (à traiter dans l'adaptateur ou le code) :
-1. L'événement ne porte **pas le montant** : le code ne vérifie jamais que le PSP a encaissé la somme attendue. À ajouter (montant, devise) avant la production.
+1. ~~Montant non vérifié~~ : corrigé (BUG-012). À vérifier avec le PSP : le montant annoncé est-il brut, ou **net de sa commission** ? Dans ce second cas l'adaptateur doit renvoyer le brut, sinon tout paiement serait refusé.
 2. Remboursement partiel : l'interface le permet, le métier ne le demande pas aujourd'hui (montant = totalité).
 3. Un échec de remboursement n'est pas relancé.
 4. Ordre des événements non garanti : un webhook peut arriver avant l'écriture de `provider_ref` (géré par 409 + rejeu, à tester contre le PSP).

@@ -1,3 +1,4 @@
+import { seedDemo } from "../data/pg/seed";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -168,13 +169,44 @@ suite("PostgreSQL : comportements propres à la base", () => {
     const buyer = await signup("0835000002", "Acheteur D");
     const item = await listing(m.id);
     const o = await data.createOrder(buyer.id, { itemIds: [item.id], deliveryMethod: "hand_delivery" });
-    const ev = { eventId: "evt-precoce", type: "collection.succeeded" as const, providerRef: "ref-pas-encore-connue" };
+    const ev = { eventId: "evt-precoce", type: "collection.succeeded" as const, providerRef: "ref-pas-encore-connue", amountMinor: o.totalMinor, currency: o.currency };
     expect(await data.handleProviderEvent(ev)).toEqual({ duplicate: false, matched: false });
     expect((await env.pool.query(`select count(*)::int as n from webhook_events`)).rows[0].n).toBe(0); // pas consommé
     await data.startPayment(o.id, buyer.id, { method: "mpesa", msisdn: "0835000002", idempotencyKey: "precoce-1" });
     await env.pool.query(`update payments set provider_ref = 'ref-pas-encore-connue' where order_id = $1`, [o.id]);
     expect((await data.handleProviderEvent(ev)).matched).toBe(true);
     expect((await data.getOrder(o.id, buyer.id)).status).toBe("paid");
+  });
+
+  it("montant erroné : laissé en trace dans audit_log pour rapprochement manuel", async () => {
+    const m = (await data.getUser(S("user-marie")))!;
+    const buyer = await signup("0835000003", "Acheteur Trace");
+    const item = await listing(m.id);
+    const o = await data.createOrder(buyer.id, { itemIds: [item.id], deliveryMethod: "hand_delivery" });
+    const pay = await data.startPayment(o.id, buyer.id, { method: "mpesa", msisdn: "0835000003", idempotencyKey: "trace-1" });
+    await data.handleProviderEvent({ eventId: "evt-trace", type: "collection.succeeded", providerRef: pay.providerRef!, amountMinor: 1, currency: o.currency });
+    const { rows } = await env.pool.query(`select target_id, meta from audit_log where action = 'provider_amount_mismatch'`);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].target_id).toBe(pay.id);
+    expect(rows[0].meta).toMatchObject({ expectedMinor: o.totalMinor, expectedCurrency: o.currency, receivedMinor: 1, receivedCurrency: o.currency });
+  });
+
+  it("retrait annoncé à un autre montant : laissé en traitement, tracé, grand livre inchangé", async () => {
+    const uid = S("user-marie");
+    const { rows: [po] } = await env.pool.query(
+      `insert into payouts (user_id, amount_minor, fee_minor, currency, method, msisdn, status, provider, provider_ref, idempotency_key)
+       values ($1, 5000, 100, 'USD', 'mpesa', '+243810000001', 'processing', 'fake', 'ref-retrait', 'retrait-montant') returning id`, [uid]);
+    const before = (await env.ledger()).length;
+    await data.handleProviderEvent({ eventId: "evt-retrait", type: "payout.succeeded", providerRef: "ref-retrait", amountMinor: 4000, currency: "USD" });
+    expect((await env.pool.query(`select status from payouts where id = $1`, [po.id])).rows[0].status).toBe("processing");
+    expect((await env.ledger()).length).toBe(before);
+    expect((await env.pool.query(`select 1 from audit_log where action = 'provider_amount_mismatch' and target_id = $1`, [po.id])).rowCount).toBe(1);
+  });
+
+  it("données de démonstration : refusées si la base contient un vrai membre", async () => {
+    await seedDemo(env.pool); // base de démonstration seule : autorisé, rejouable
+    await signup("0835000004", "Vrai Membre");
+    await expect(seedDemo(env.pool)).rejects.toThrow(/membres qui ne sont pas de démonstration/);
   });
 
   it("rattrapage : un paiement dont le webhook s'est perdu est résolu en interrogeant le fournisseur", async () => {

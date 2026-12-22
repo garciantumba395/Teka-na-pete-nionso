@@ -12,6 +12,7 @@ interface PaymentState { orderStatus: string; payment: { status: string; failure
 
 const FAILURE_KEY: Record<string, string> = {
   INSUFFICIENT_FUNDS: "pay.failure_insufficient",
+  AMOUNT_MISMATCH: "pay.failure_amount",
 };
 
 /** Compte à rebours basé sur la durée restante calculée par le serveur et une horloge monotone :

@@ -23,7 +23,7 @@ import {
 } from "../../notifications";
 import { ConsoleSmsProvider, type SmsProvider } from "../../sms/provider";
 import {
-  AppError, type Area, type Category, type ChatMessage, type Condition, type ConversationSummary, type DisputeNote, type DisputeOutcome, type DisputeSummary, type CourierDue, type DisputeView, type ReportAction, type ReportView, type Review, type UserRole, type Currency, type Item, type ItemCard, type ItemDetail, type LedgerEntry, type Order, type OrderAction, type OrderView, type CancelRequestStatus, type Payment, type PaymentMethod, type DisputeEvidence,
+  AppError, amountMatches, type Area, type Category, type ChatMessage, type Condition, type ConversationSummary, type DisputeNote, type DisputeOutcome, type DisputeSummary, type CourierDue, type DisputeView, type ReportAction, type ReportView, type Review, type UserRole, type Currency, type Item, type ItemCard, type ItemDetail, type LedgerEntry, type Order, type OrderAction, type OrderView, type CancelRequestStatus, type Payment, type PaymentMethod, type DisputeEvidence,
   type PaymentStatus, type Payout, type PayoutStatus, type ProviderEvent, type PublicProfile, type User, type Wallet,
   type ShipmentEventKind, type ShipmentView, type ShippingQuote,
 } from "../../types";
@@ -721,7 +721,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
             await api.handleProviderEvent({
               eventId: `reconcile:${r.provider_ref}:${res.status}`,
               type: res.status === "succeeded" ? "collection.succeeded" : "collection.failed",
-              providerRef: r.provider_ref, failureCode: res.failureCode,
+              providerRef: r.provider_ref, failureCode: res.failureCode, amountMinor: res.amountMinor, currency: res.currency,
             });
             resolved++;
           }
@@ -1004,7 +1004,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
       const u = (await pool.query(`update payments set provider_ref = $2, status = 'pending_user' where id = $1 returning *`, [started.pay.id, providerRef])).rows[0];
       if (provider instanceof FakeMobileMoneyProvider) {
         const ok = FakeMobileMoneyProvider.outcomeFor(msisdn!) === "succeeded";
-        schedule({ eventId: `evt_${randomUUID()}`, type: ok ? "collection.succeeded" : "collection.failed", providerRef, failureCode: ok ? undefined : "INSUFFICIENT_FUNDS" });
+        schedule({ eventId: `evt_${randomUUID()}`, type: ok ? "collection.succeeded" : "collection.failed", providerRef, amountMinor: started.pay.amountMinor, currency: started.pay.currency, failureCode: ok ? undefined : "INSUFFICIENT_FUNDS" });
       }
       return paymentOf(u);
     },
@@ -1169,6 +1169,14 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
         );
         if (!fresh.rowCount) return { duplicate: true, matched: true }; // même événement déjà reçu
         await expireUnpaid(c);
+        // Montant ou devise différents de l'attendu : aucun effet sur l'argent, trace pour rapprochement manuel avec le fournisseur.
+        const traceMismatch = (kind: "payment" | "payout", id: string, row: { amount_minor: number; currency: string }) => {
+          console.error(`[${kind}] montant annoncé différent du montant attendu`, id);
+          return c.query(`insert into audit_log (action, target_type, target_id, meta) values ('provider_amount_mismatch', $1, $2, $3)`, [kind, id, JSON.stringify({
+            eventId: ev.eventId, providerRef: ev.providerRef, expectedMinor: row.amount_minor, expectedCurrency: row.currency,
+            receivedMinor: ev.amountMinor ?? null, receivedCurrency: ev.currency ?? null,
+          })]);
+        };
 
         if (ev.type === "collection.succeeded" || ev.type === "collection.failed") {
           const pay = (await c.query(`select * from payments where provider = $1 and provider_ref = $2 for update`, [provider.name, ev.providerRef])).rows[0];
@@ -1177,6 +1185,9 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
           const order = await loadOrder(c, pay.order_id, true);
           if (ev.type === "collection.failed") {
             await c.query(`update payments set status = 'failed', failure_code = $2 where id = $1`, [pay.id, ev.failureCode ?? "DECLINED"]);
+          } else if (!amountMatches(ev, { amountMinor: pay.amount_minor, currency: pay.currency })) {
+            await c.query(`update payments set status = 'failed', failure_code = 'AMOUNT_MISMATCH' where id = $1`, [pay.id]);
+            await traceMismatch("payment", pay.id, pay);
           } else if (order.status === "pending_payment") {
             await c.query(`update payments set status = 'succeeded' where id = $1`, [pay.id]);
             await c.query(`update orders set status = 'paid', paid_at = $2 where id = $1`, [order.id, ts(now())]);
@@ -1197,7 +1208,9 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
           if (!po) return { duplicate: false, matched: false };
           if (po.status === "paid" || po.status === "failed") return { duplicate: true, matched: true };
           const cx = ctx("payout", po.id, po.currency);
-          if (ev.type === "payout.succeeded") {
+          if (ev.type === "payout.succeeded" && !amountMatches(ev, { amountMinor: po.amount_minor, currency: po.currency })) {
+            await traceMismatch("payout", po.id, po); // le retrait reste « en traitement »
+          } else if (ev.type === "payout.succeeded") {
             await c.query(`update payouts set status = 'paid', paid_at = $2 where id = $1`, [po.id, ts(now())]);
             await post(c, payoutPaidEntries(cx, { userId: po.user_id, amountMinor: po.amount_minor }));
           } else {
@@ -1707,7 +1720,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
       const u = (await pool.query(`update payouts set provider = $3, provider_ref = $2, status = 'processing' where id = $1 returning *`, [created.payout.id, providerRef, provider.name])).rows[0];
       if (provider instanceof FakeMobileMoneyProvider) {
         const ok = FakeMobileMoneyProvider.outcomeFor(msisdn) === "succeeded";
-        schedule({ eventId: `evt_${randomUUID()}`, type: ok ? "payout.succeeded" : "payout.failed", providerRef, failureCode: ok ? undefined : "ACCOUNT_BLOCKED" });
+        schedule({ eventId: `evt_${randomUUID()}`, type: ok ? "payout.succeeded" : "payout.failed", providerRef, amountMinor: created.payout.amountMinor, currency: created.payout.currency, failureCode: ok ? undefined : "ACCOUNT_BLOCKED" });
       }
       return payoutOf(u);
     },
