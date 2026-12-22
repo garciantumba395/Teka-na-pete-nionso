@@ -19,6 +19,8 @@ export interface FeeConfig {
   courierStaleMs: number;
   /** Qui règle le coursier : `seller` (défaut, les frais de livraison sont versés au vendeur à la libération) ou `platform` (ils restent sur `shipping_payable` jusqu'au règlement par l'assistance). */
   courierFeeMode: CourierFeeMode;
+  /** Annonce masquée par la modération : délai laissé au vendeur pour la corriger et la renvoyer en vérification. */
+  hiddenFixMs: number;
 }
 
 export type CourierFeeMode = "seller" | "platform";
@@ -47,6 +49,7 @@ export const FEES: FeeConfig = {
   },
   courierStaleMs: 10 * 86_400_000, // PLACEHOLDER : 10 jours
   courierFeeMode: "seller", // DÉCISION PAR DÉFAUT, modifiable par le propriétaire du produit (settings.courier_fee_mode)
+  hiddenFixMs: 24 * 3_600_000, // PLACEHOLDER : 24 heures (settings.hidden_fix_hours)
 };
 
 /** Zone de tarification : même commune, même ville (même parent), ou autre ville. Origine ou destination inconnue : « même ville ». */

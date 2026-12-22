@@ -25,6 +25,7 @@ export function DisputeForm({ orderId }: { orderId: string }) {
   const hydrated = useHydrated();
   const [reason, setReason] = useState("");
   const [description, setDescription] = useState("");
+  const [photo, setPhoto] = useState<string | null>(null); // agent V : preuve obligatoire pour « abîmé »
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -34,7 +35,7 @@ export function DisputeForm({ orderId }: { orderId: string }) {
     setBusy(true);
     setErrors({});
     try {
-      await api(`/orders/${orderId}/dispute`, { body: { reason, description } });
+      await api(`/orders/${orderId}/dispute`, { body: { reason, description, ...(reason === "damaged" && photo ? { photo } : {}) } });
       router.refresh();
     } catch (err) {
       if (err instanceof ApiError) setErrors({ ...(err.details ?? {}), form: err.details ? "" : err.message });
@@ -61,6 +62,12 @@ export function DisputeForm({ orderId }: { orderId: string }) {
         <span id="desc-hint" className="hint">{t("disputes.describe_hint")}</span>
         {errors.description && <span id="desc-err" className="error" role="alert">{errors.description}</span>}
       </div>
+      {reason === "damaged" && (
+        <div className="stack">
+          <PhotoAttach value={photo} onChange={(p) => { setPhoto(p); setErrors(({ photo: _, ...rest }) => rest); }} disabled={busy} label={t("disputes.damaged_photo")} error={errors.photo} />
+          <span className="hint">{t("disputes.damaged_photo_hint")}</span>
+        </div>
+      )}
       {errors.form && <span className="error" role="alert">{errors.form}</span>}
       <button className="btn btn-primary btn-lg" type="submit" disabled={busy || !hydrated} aria-busy={busy || undefined}>{t("disputes.open_button")}</button>
     </form>

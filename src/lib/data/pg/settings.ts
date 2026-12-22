@@ -36,6 +36,7 @@ export function feesFromSettings(rows: { key: string; value: unknown }[]): FeeCo
     },
     courierStaleMs: num("courier_stale_days", FEES.courierStaleMs / 86_400_000) * 86_400_000,
     courierFeeMode: m.get("courier_fee_mode") === "platform" ? "platform" : m.get("courier_fee_mode") === "seller" ? "seller" : FEES.courierFeeMode,
+    hiddenFixMs: num("hidden_fix_hours", FEES.hiddenFixMs / 3_600_000) * 3_600_000,
   };
 }
 

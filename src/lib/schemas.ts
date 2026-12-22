@@ -68,6 +68,8 @@ export const disputeEvidence = z.object({
 export const disputeOpen = z.object({
   reason: z.enum(["not_received", "damaged", "not_as_described", "other"], { message: "Choisis le motif du problème." }),
   description: multiline(2000).pipe(z.string().trim().min(10, "Décris le problème en quelques mots (10 caractères au moins).")),
+  /** agent V : obligatoire pour le motif « abîmé » (contrôlé par la couche de données). */
+  photo: photoData.optional(),
 });
 export const disputeNote = z.object({ note: z.string().transform(cleanText).pipe(z.string().trim().min(1, "Écris un message.").max(1000, "Un message est limité à 1 000 caractères.")) });
 export const disputeResolve = z.object({
@@ -86,7 +88,9 @@ export const reportCreate = z.object({
   reason: z.enum(["prohibited", "counterfeit", "scam", "offensive", "harassment", "other"], { message: "Choisis un motif." }),
   details: z.string().transform(cleanText).pipe(z.string().trim().max(1000, "Les précisions sont limitées à 1 000 caractères.")).default(""),
 });
-export const reportHandle = z.object({ action: z.enum(["dismiss", "hide_item", "suspend_user"], { message: "Action invalide." }) });
+export const reportHandle = z.object({ action: z.enum(["dismiss", "hide_item", "suspend_user", "ban_user"], { message: "Action invalide." }) });
+// ---- agent V : annonce corrigée, décision de l'assistance
+export const hiddenItemDecision = z.object({ decision: z.enum(["restore", "remove"], { message: "Choisis une décision." }) }).strict();
 export const payOrder = z.object({ method, msisdn: phone, idempotencyKey });
 export const confirmDelivery = z.object({ code: z.string().trim().regex(/^\d{6}$/, "Le code a 6 chiffres.") });
 export const payoutCreate = z.object({

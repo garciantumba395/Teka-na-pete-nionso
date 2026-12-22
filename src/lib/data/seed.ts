@@ -112,6 +112,9 @@ export const STAFF_DEMO_PHONES = [
 /** Comptes administrateur de DÉMONSTRATION (changent le réglage « qui règle le coursier »). Plusieurs, pour la même raison que l'assistance : 3 codes par numéro et par 10 minutes. */
 export const ADMIN_DEMO_PHONES = ["0899999900", "0899999901", "0899999902", "0899999903", "0899999904"];
 
+/** Comptes modérateur de DÉMONSTRATION : traitent les signalements, sans pouvoir bloquer un membre ni trancher un litige (agent V). */
+export const MODERATOR_DEMO_PHONES = ["0899999700", "0899999701", "0899999702", "0899999703"];
+
 export function seedUsers(now: number): User[] {
   const base = { areaId: seedId("area-com-gombe"), verificationLevel: "phone" as const, createdAt: now - 90 * 86400_000 };
   return [
@@ -120,6 +123,7 @@ export function seedUsers(now: number): User[] {
     // Compte de l'équipe d'assistance, DÉMONSTRATION seulement (le seed de démonstration est interdit en production).
     ...STAFF_DEMO_PHONES.map((p, i) => ({ ...base, id: seedId(`user-support-${i + 1}`), phone: `+243${p.slice(1)}`, displayName: `Assistance ${i + 1}`, bio: "", ratingAvg: null, ratingCount: 0, role: "support" as const })),
     ...ADMIN_DEMO_PHONES.map((p, i) => ({ ...base, id: seedId(`user-admin-${i + 1}`), phone: `+243${p.slice(1)}`, displayName: `Administration ${i + 1}`, bio: "", ratingAvg: null, ratingCount: 0, role: "admin" as const })),
+    ...MODERATOR_DEMO_PHONES.map((p, i) => ({ ...base, id: seedId(`user-moderator-${i + 1}`), phone: `+243${p.slice(1)}`, displayName: `Modération ${i + 1}`, bio: "", ratingAvg: null, ratingCount: 0, role: "moderator" as const })),
     { ...base, id: seedId("user-jp"), phone: SEED_PHONES.jp, displayName: "Jean-Paul B.", bio: "Électronique et maison.", ratingAvg: 4.5, ratingCount: 12, areaId: seedId("area-com-ngaliema") },
   ];
 }

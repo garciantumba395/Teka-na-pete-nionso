@@ -26,6 +26,10 @@ export const JOBS = {
   /** Prévient les deux parties des demandes d'annulation sans réponse, et rappelle à l'acheteur la fin proche de la fenêtre de réclamation. */
   send_order_reminders: async (o?: JobOptions) => ({ cancelExpired: await getData().notifyExpiredCancelRequests(o), claimReminders: await getData().remindClaimWindows(o) }),
   // ---- fin agent F
+  // ---- agent V : modération
+  /** Retire les annonces masquées dont le délai de correction est passé sans renvoi en vérification. */
+  remove_expired_hidden_listings: async (o?: JobOptions) => ({ removed: await getData().removeExpiredHiddenItems(o) }),
+  // ---- fin agent V
   /** Supprime les notifications lues depuis plus de 90 jours (quotidienne). */
   purge_old_notifications: async () => ({ purged: await getData().purgeOldNotifications() }),
 } as const;

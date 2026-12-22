@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiError } from "./api";
+import { ConfirmAction } from "./ModerationForms";
 import { useHydrated } from "./useHydrated";
 import { useI18n } from "@/i18n/client";
 import { reportReasons } from "@/lib/copy";
@@ -59,13 +60,14 @@ export function ReportForm({ targetType, targetId, targetLabel, back }: { target
   );
 }
 
-export function ReportActions({ reportId, canHide }: { reportId: string; canHide: boolean }) {
+export function ReportActions({ reportId, canHide, canBan = false }: { reportId: string; canHide: boolean; canBan?: boolean }) {
   const router = useRouter();
   const { t } = useI18n();
   const hydrated = useHydrated();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  async function act(action: "dismiss" | "hide_item" | "suspend_user") {
+  const [asking, setAsking] = useState(false); // agent V : confirmation du blocage permanent
+  async function act(action: "dismiss" | "hide_item" | "suspend_user" | "ban_user") {
     if (busy) return;
     setBusy(true);
     setError(null);
@@ -77,11 +79,15 @@ export function ReportActions({ reportId, canHide }: { reportId: string; canHide
       setBusy(false);
     }
   }
+  if (asking) {
+    return <ConfirmAction id={`ban-${reportId}`} title={t("reports.ban_confirm")} body={t("reports.ban_confirm_body")} yes={t("reports.ban_yes")} busy={busy} error={error} onYes={() => act("ban_user")} onNo={() => { setError(null); setAsking(false); }} />;
+  }
   return (
     <div style={{ display: "flex", gap: "var(--space-8)", flexWrap: "wrap" }}>
       <button className="btn btn-ghost" type="button" disabled={busy || !hydrated} onClick={() => act("dismiss")}>{t("reports.act_dismiss")}</button>
       {canHide && <button className="btn btn-secondary" type="button" disabled={busy || !hydrated} onClick={() => act("hide_item")}>{t("reports.act_hide")}</button>}
       <button className="btn btn-secondary" type="button" disabled={busy || !hydrated} onClick={() => act("suspend_user")}>{t("reports.act_suspend")}</button>
+      {canBan && <button className="btn btn-secondary" type="button" disabled={busy || !hydrated} onClick={() => setAsking(true)}>{t("reports.act_ban")}</button>}
       {error && <span className="error" role="alert">{error}</span>}
     </div>
   );

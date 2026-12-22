@@ -117,6 +117,16 @@ export default defineNamespace({
     follow_size_long: "Une taille est limitée à {max} caractères.",
     follow_limit_brands: "Tu peux suivre {max} marques au maximum. Retire-en une avant d'en ajouter.",
     follow_limit_sizes: "Tu peux suivre {max} tailles au maximum. Retire-en une avant d'en ajouter.",
+    // ---- agent V : modération et preuves
+    account_banned: "Ton compte est bloqué définitivement. S'il reste de l'argent sur ton solde, il te reste dû : contacte l'assistance.",
+    ban_team_member: "Un membre de l'équipe ne peut pas être bloqué.",
+    ban_not_banned: "Ce membre n'est pas bloqué.",
+    fix_not_hidden: "Cette annonce n'est pas masquée : il n'y a rien à corriger.",
+    fix_already_sent: "Cette annonce est déjà en cours de vérification.",
+    fix_window_over: "Le délai pour corriger cette annonce est dépassé.",
+    review_not_waiting: "Cette annonce n'attend pas de vérification.",
+    review_own_listing: "Tu ne peux pas décider de ta propre annonce.",
+    dispute_photo_required: "Ajoute au moins une photo de l'article abîmé.",
   },
   en: {
     internal: "Something went wrong. Try again in a moment.",
@@ -229,6 +239,16 @@ export default defineNamespace({
     follow_size_long: "A size is limited to {max} characters.",
     follow_limit_brands: "You can follow {max} brands at most. Remove one before adding another.",
     follow_limit_sizes: "You can follow {max} sizes at most. Remove one before adding another.",
+    // ---- agent V
+    account_banned: "Your account is permanently blocked. Any money left in your balance is still owed to you: contact support.",
+    ban_team_member: "A team member can't be blocked.",
+    ban_not_banned: "This member isn't blocked.",
+    fix_not_hidden: "This listing isn't hidden: there's nothing to fix.",
+    fix_already_sent: "This listing is already being reviewed.",
+    fix_window_over: "The time to fix this listing has run out.",
+    review_not_waiting: "This listing isn't waiting for review.",
+    review_own_listing: "You can't decide on your own listing.",
+    dispute_photo_required: "Add at least one photo of the damaged item.",
   },
   ln: {
     internal: "Likambo ebimi. Meka lisusu sima na mwa ntango.",

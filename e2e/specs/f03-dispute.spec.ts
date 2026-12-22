@@ -1,4 +1,4 @@
-import { CRON_SECRET, alerts, apiBuyAndPay, apiListing, expect, money, open, staffPhone, test, type Actor } from "../support";
+import { CRON_SECRET, alerts, apiBuyAndPay, apiListing, expect, file, jpegBuffer, money, open, staffPhone, test, type Actor } from "../support";
 
 async function paidDuo(makeActor: (n?: string, p?: string) => Promise<Actor>) {
   const seller = await makeActor("Vendeur Litige");
@@ -87,6 +87,8 @@ test.describe("F03 Litige guidé et arbitrage", () => {
     await open(buyer.page, `/orders/${orderId}/dispute`);
     await buyer.page.getByRole("radio", { name: "L'article est abîmé" }).check();
     await buyer.page.getByLabel("Décris la situation").fill("Le talon est cassé depuis le rendez-vous.");
+    await buyer.page.getByLabel("Choisir une photo").setInputFiles(file(await jpegBuffer(buyer.page))); // agent V : preuve obligatoire
+    await expect(buyer.page.getByRole("button", { name: "Retirer la photo" })).toBeVisible();
     await buyer.page.getByRole("button", { name: "Ouvrir le litige" }).dblclick();
     await expect(buyer.page.getByText("Litige en cours").first()).toBeVisible();
     expect((await openDispute(orderId, buyer)).status()).toBe(409);

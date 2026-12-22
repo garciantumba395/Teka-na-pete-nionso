@@ -100,7 +100,7 @@ export function defineA11y(label: string) {
       await check("S07 photo agrandie", bp, `/inbox/${conv}`, async () => { await bp.getByRole("button", { name: /Agrandir : Photo envoyée par/ }).first().click(); await bp.getByRole("dialog").waitFor(); });
       const item3 = await apiListing(seller.request);
       const disputedId = await apiBuyAndPay(buyer.request, item3.id);
-      const dsp = await buyer.request.post(`/api/v1/orders/${disputedId}/dispute`, { data: { reason: "damaged", description: "L'article est abîmé, voir les photos." } });
+      const dsp = await buyer.request.post(`/api/v1/orders/${disputedId}/dispute`, { data: { reason: "damaged", description: "L'article est abîmé, voir les photos.", photo: PHOTO } });
       const disputeId = (await dsp.json()).dispute.id as string;
       await buyer.request.post(`/api/v1/disputes/${disputeId}/evidence`, { data: { photo: PHOTO, note: "Le col est déchiré" } });
       await check("S11 litige : preuves (membre, ajout possible)", bp, `/orders/${disputedId}/dispute`);

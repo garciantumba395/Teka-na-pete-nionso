@@ -148,7 +148,7 @@ test.describe("NF Notifications ajoutées", () => {
     await open(seller.page, "/notifications");
     await expect(seller.page.getByRole("listitem").filter({ hasText: "Nouveau message de Acheteur NF" }).getByText("2 messages non lus")).toBeVisible();
 
-    const d = await buyer.request.post(`/api/v1/orders/${orderId}/dispute`, { data: { reason: "damaged", description: "L'article est abîmé, voir les photos." } });
+    const d = await buyer.request.post(`/api/v1/orders/${orderId}/dispute`, { data: { reason: "damaged", description: "L'article est abîmé, voir les photos.", photo: PHOTO } });
     const disputeId = (await d.json()).dispute.id as string;
     expect((await buyer.request.post(`/api/v1/disputes/${disputeId}/evidence`, { data: { photo: PHOTO, note: "Le col est déchiré" } })).status()).toBe(201);
     const ev = await kindsOf(seller, "dispute_evidence");
