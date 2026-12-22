@@ -191,12 +191,12 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
   function dispatchSms(rec: NotifRec | null) {
     if (!rec) return;
     const category = SMS_KIND_CATEGORY[rec.kind];
-    const text = smsText(rec.kind);
-    if (!category || !text) return;
+    if (!category || !smsText(rec.kind)) return;
     const p: Promise<void> = (async () => {
       try {
         const u = users.get(rec.userId);
         if (!u || deleted.has(rec.userId) || !u.phone) return;
+        const text = smsText(rec.kind, u.lang ?? "fr")!; // agent N : le SMS part dans la langue du destinataire
         if (!(smsPrefs.get(rec.userId) ?? DEFAULT_SMS_PREFERENCES)[category]) return;
         const rl = await api.rateLimit(`sms:notif:${sha256(u.phone).slice(0, 24)}`, SMS_DAILY_LIMIT, 86_400);
         if (!rl.allowed) return;

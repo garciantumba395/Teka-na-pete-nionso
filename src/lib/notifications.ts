@@ -1,3 +1,6 @@
+import { DEFAULT_LOCALE, INTL_LOCALE, type Locale } from "../i18n/config";
+import notifytexts from "../i18n/ns/notifytexts";
+import { createTranslator, type Translator, type Vars } from "../i18n/translate";
 import { APP_NAME } from "./copy";
 import { FEES } from "./fees";
 
@@ -107,109 +110,96 @@ export const SMS_KIND_CATEGORY: Partial<Record<NotificationKind, SmsCategory>> =
 /** Plafond d'envois SMS de notification par numéro et par jour (maîtrise du coût et du harcèlement). */
 export const SMS_DAILY_LIMIT = 5;
 
-/** Texte court, sans donnée sensible : ni code de remise, ni montant, ni nom, ni titre d'annonce. */
-export function smsText(kind: NotificationKind): string | null {
-  switch (kind) {
-    case "order_paid": return `${APP_NAME} : une de tes annonces vient d'être payée. Ouvre l'application pour organiser la remise.`;
-    case "cancel_requested": return `${APP_NAME} : un acheteur demande l'annulation d'une de tes ventes. Ouvre l'application pour répondre.`;
-    case "parcel_handed": return `${APP_NAME} : ton colis a été remis au coursier. Ouvre l'application pour suivre la livraison.`;
-    case "dispute_opened": return `${APP_NAME} : un litige a été ouvert sur une de tes commandes. Ouvre l'application pour répondre.`;
-    case "dispute_resolved": return `${APP_NAME} : un litige sur une de tes commandes est résolu. Ouvre l'application pour voir la décision.`;
-    default: return null;
+// Traducteur de l'espace « notifytexts » seulement (pas le catalogue entier : ce module est aussi importé par un composant client).
+const tCache = new Map<Locale, Translator>();
+function notifyT(locale: Locale): Translator {
+  let t = tCache.get(locale);
+  if (!t) {
+    const flat = (l: Locale) => Object.fromEntries(Object.entries(notifytexts[l]).map(([k, v]) => [`notifytexts.${k}`, v]));
+    t = createTranslator(locale, flat(locale), locale === DEFAULT_LOCALE ? {} : flat(DEFAULT_LOCALE));
+    tCache.set(locale, t);
   }
+  return t;
+}
+
+/** Texte court, sans donnée sensible : ni code de remise, ni montant, ni nom, ni titre d'annonce. Dans la langue du destinataire (français par défaut). */
+export function smsText(kind: NotificationKind, locale: Locale = DEFAULT_LOCALE): string | null {
+  if (!(kind in SMS_KIND_CATEGORY)) return null;
+  return notifyT(locale)(`notifytexts.sms_${kind}`, { app: APP_NAME });
 }
 
 // -------------------------------------------------------------------------------------- affichage
 
-const dayFmt = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "Africa/Kinshasa" });
+// Le français garde « fr-FR » (texte inchangé) ; les autres langues suivent INTL_LOCALE.
+const dayFmts = new Map<Locale, Intl.DateTimeFormat>();
+function dayFmt(locale: Locale): Intl.DateTimeFormat {
+  let f = dayFmts.get(locale);
+  if (!f) {
+    f = new Intl.DateTimeFormat(locale === "fr" ? "fr-FR" : INTL_LOCALE[locale], { day: "numeric", month: "long", year: "numeric", timeZone: "Africa/Kinshasa" });
+    dayFmts.set(locale, f);
+  }
+  return f;
+}
 
-/** Texte, détail et lien (relatif au site) d'une notification, du point de vue de son destinataire. */
-export function describeNotification(n: Pick<NotificationItem, "kind" | "payload">): { title: string; body: string; href: string | null } {
+/** Texte, détail et lien (relatif au site) d'une notification, du point de vue de son destinataire, dans sa langue. */
+export function describeNotification(n: Pick<NotificationItem, "kind" | "payload">, locale: Locale = DEFAULT_LOCALE): { title: string; body: string; href: string | null } {
+  const T = notifyT(locale);
+  const t = (k: string, v?: Vars) => T(`notifytexts.${k}`, v);
   const p = n.payload;
-  const item = p.itemTitle ? `« ${p.itemTitle} »` : "ton article";
+  const item = p.itemTitle ? t("item_quoted", { title: p.itemTitle }) : t("item_fallback");
   const order = p.orderId ? `/orders/${p.orderId}` : null;
   const dispute = p.orderId ? `/orders/${p.orderId}/dispute` : null;
+  const buyer = p.role === "buyer";
+  const both = (base: string) => ({ title: t(`${base}_${buyer ? "buyer" : "seller"}_title`, { item }), body: t(`${base}_${buyer ? "buyer" : "seller"}_body`, { item }), href: order });
+  const plain = (base: string, href: string | null = order, vars: Vars = { item }) => ({ title: t(`${base}_title`, vars), body: t(`${base}_body`, vars), href });
   switch (n.kind) {
     case "message_received": {
       const c = p.count ?? 1;
       return {
-        title: `Nouveau message de ${p.senderName ?? "un membre"}`,
-        body: c > 1 ? `${c} messages non lus à propos de ${item}.` : `À propos de ${item}.`,
+        title: t("message_received_title", { name: p.senderName ?? t("sender_fallback") }),
+        body: c > 1 ? t("message_received_body_multiple", { n: c, item }) : t("message_received_body_single", { item }),
         href: p.conversationId ? `/inbox/${p.conversationId}` : "/inbox",
       };
     }
-    case "order_paid":
-      return { title: "Commande payée", body: `${item} est payé. Organise la remise en main propre avec l'acheteur.`, href: order };
-    case "order_completed":
-      return p.role === "buyer"
-        ? { title: "Remise confirmée", body: `Ta commande ${item} est terminée. Tu peux donner ton avis sur le vendeur.`, href: order }
-        : { title: "Vente terminée", body: `${item} est vendu. L'argent est disponible dans ton portefeuille.`, href: order };
+    case "order_paid": return plain("order_paid");
+    case "order_completed": return both("order_completed");
     case "order_cancelled": {
-      if (p.auto) return { title: "Commande annulée", body: `La commande de ${item} a été annulée : l'article n'a pas été remis à temps.${p.role === "buyer" ? " Tu es remboursé." : ""}`, href: order };
-      return p.role === "buyer"
-        ? { title: "Commande annulée", body: `Le vendeur a annulé la commande de ${item}.${p.refunded ? " Tu es remboursé." : ""}`, href: order }
-        : { title: "Commande annulée", body: `L'acheteur a annulé la commande de ${item}.`, href: order };
+      const body = p.auto ? t(buyer ? "order_cancelled_auto_buyer_body" : "order_cancelled_auto_seller_body", { item })
+        : buyer ? t(p.refunded ? "order_cancelled_by_seller_refunded_body" : "order_cancelled_by_seller_body", { item })
+        : t("order_cancelled_by_buyer_body", { item });
+      return { title: t("order_cancelled_title"), body, href: order };
     }
     case "order_expired":
-      return p.role === "buyer"
-        ? { title: "Commande expirée", body: `Le délai de paiement de ${item} est dépassé : la commande a expiré.`, href: order }
-        : { title: "Commande expirée", body: `L'acheteur n'a pas payé ${item} à temps : la commande a expiré.`, href: order };
-    case "dispute_opened":
-      return { title: "Litige ouvert", body: `Un litige a été ouvert sur la commande de ${item}. Réponds depuis la page du litige.`, href: dispute };
-    case "dispute_message":
-      return { title: "Nouveau message dans un litige", body: `Un message a été ajouté au litige sur ${item}.`, href: dispute };
+      return { title: t("order_expired_title"), body: t(buyer ? "order_expired_buyer_body" : "order_expired_seller_body", { item }), href: order };
+    case "dispute_opened": return plain("dispute_opened", dispute);
+    case "dispute_message": return plain("dispute_message", dispute);
     case "dispute_resolved":
-      return {
-        title: "Litige résolu",
-        body: p.outcome === "refund_buyer" ? `Le litige sur ${item} est résolu : l'acheteur est remboursé.` : `Le litige sur ${item} est résolu : l'argent est libéré au vendeur.`,
-        href: dispute,
-      };
+      return { title: t("dispute_resolved_title"), body: t(p.outcome === "refund_buyer" ? "dispute_resolved_refund_body" : "dispute_resolved_release_body", { item }), href: dispute };
     case "review_received": {
-      const r = p.rating ? ` (${p.rating} sur 5)` : "";
-      return { title: "Nouvel avis reçu", body: `Un membre a laissé un avis${r} suite à la commande de ${item}.`, href: order };
+      const r = p.rating ? t("review_rating_part", { rating: p.rating }) : "";
+      return { title: t("review_received_title"), body: t("review_received_body", { rating: r, item }), href: order };
     }
     // ---- agent F : événements ajoutés. Aucun montant, code de remise ni numéro : seulement le titre de l'annonce.
-    case "cancel_requested":
-      return { title: "Demande d'annulation", body: `L'acheteur de ${item} demande l'annulation de la commande. Accepte ou refuse depuis la commande : sans réponse à temps, la demande est considérée comme refusée.`, href: order };
-    case "cancel_accepted":
-      return { title: "Annulation acceptée", body: `Le vendeur a accepté d'annuler la commande de ${item} : elle est annulée et tu es remboursé.`, href: order };
-    case "cancel_declined":
-      return { title: "Annulation refusée", body: `Le vendeur n'a pas accepté d'annuler la commande de ${item}. Si tu as un problème avec cette commande, tu peux ouvrir un litige depuis la commande.`, href: order };
-    case "cancel_withdrawn":
-      return { title: "Demande d'annulation retirée", body: `L'acheteur a retiré sa demande d'annulation de ${item} : la commande continue.`, href: order };
-    case "cancel_expired":
-      return p.role === "buyer"
-        ? { title: "Demande d'annulation sans réponse", body: `Le vendeur n'a pas répondu à ta demande d'annulation de ${item} : elle est considérée comme refusée. Tu peux ouvrir un litige depuis la commande.`, href: order }
-        : { title: "Demande d'annulation expirée", body: `Tu n'as pas répondu à la demande d'annulation de ${item} à temps : elle est considérée comme refusée.`, href: order };
-    case "parcel_handed":
-      return { title: "Colis remis au coursier", body: `Le vendeur a remis ${item} au coursier. Suis la livraison depuis ta commande.`, href: order };
-    case "parcel_in_transit":
-      return { title: "Colis en route", body: `Ton colis ${item} est en route vers toi.`, href: order };
-    case "parcel_received":
-      return { title: "Colis reçu", body: `L'acheteur a confirmé la réception de ${item}. L'argent te sera libéré dans ${Math.round(FEES.claimWindowMs / 3_600_000)} heures, sauf litige.`, href: order };
-    case "claim_reminder":
-      return { title: "Un problème avec ton colis ?", body: `Tu as reçu ${item}. Si quelque chose ne va pas, ouvre un litige avant la fin de la période de réclamation : ensuite, l'argent est libéré au vendeur.`, href: order };
-    case "order_auto_released":
-      return p.role === "buyer"
-        ? { title: "Commande terminée", body: `La période de réclamation sur ${item} est terminée : la commande est finalisée et l'argent a été libéré au vendeur.`, href: order }
-        : { title: "Argent disponible", body: `La période de réclamation sur ${item} est terminée : l'argent est disponible dans ton portefeuille.`, href: order };
-    case "parcel_lost":
-      return { title: "Colis signalé non reçu", body: `Le colis de ${item} est signalé non reçu ou perdu : un litige a été ouvert. Réponds depuis la page du litige.`, href: dispute };
-    case "parcel_auto_refunded":
-      return p.role === "buyer"
-        ? { title: "Colis non livré : remboursé", body: `Le colis de ${item} est resté trop longtemps chez le coursier : la commande est annulée et tu es remboursé.`, href: order }
-        : { title: "Colis non livré : commande annulée", body: `Le colis de ${item} est resté trop longtemps chez le coursier : la commande est annulée et l'acheteur est remboursé.`, href: order };
-    case "dispute_evidence":
-      return { title: "Nouvelle preuve dans un litige", body: `Une photo a été ajoutée au litige sur ${item}.`, href: dispute };
-    case "listing_hidden":
-      return { title: "Annonce masquée", body: `Ton annonce ${item} a été masquée par notre équipe de modération : les autres membres ne la voient plus. Contacte l'assistance si tu penses qu'il y a une erreur.`, href: p.itemId ? `/items/${p.itemId}` : null };
+    case "cancel_requested": return plain("cancel_requested");
+    case "cancel_accepted": return plain("cancel_accepted");
+    case "cancel_declined": return plain("cancel_declined");
+    case "cancel_withdrawn": return plain("cancel_withdrawn");
+    case "cancel_expired": return both("cancel_expired");
+    case "parcel_handed": return plain("parcel_handed");
+    case "parcel_in_transit": return plain("parcel_in_transit");
+    case "parcel_received": return plain("parcel_received", order, { item, hours: Math.round(FEES.claimWindowMs / 3_600_000) });
+    case "claim_reminder": return plain("claim_reminder");
+    case "order_auto_released": return both("order_auto_released");
+    case "parcel_lost": return plain("parcel_lost", dispute);
+    case "parcel_auto_refunded": return both("parcel_auto_refunded");
+    case "dispute_evidence": return plain("dispute_evidence", dispute);
+    case "listing_hidden": return plain("listing_hidden", p.itemId ? `/items/${p.itemId}` : null);
     // ---- fin agent F
-    case "report_handled":
-      return { title: "Signalement traité", body: "Merci pour ton signalement : notre équipe l'a traité.", href: null };
+    case "report_handled": return plain("report_handled", null);
     case "suspension":
       return {
-        title: "Compte suspendu",
-        body: p.until ? `Ton compte est suspendu jusqu'au ${dayFmt.format(p.until)}. Contacte l'assistance si tu penses qu'il y a une erreur.` : "Ton compte est suspendu. Contacte l'assistance si tu penses qu'il y a une erreur.",
+        title: t("suspension_title"),
+        body: p.until ? t("suspension_until_body", { date: dayFmt(locale).format(p.until) }) : t("suspension_body"),
         href: null,
       };
   }

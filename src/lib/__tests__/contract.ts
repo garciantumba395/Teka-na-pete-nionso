@@ -2915,5 +2915,38 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
       });
     });
     // ---- fin agent P
+
+    // ---- agent N : SMS dans la langue du destinataire
+    describe("notifications multilingues", () => {
+      async function smsToSeller(sellerPhone: string, buyerPhone: string, lang: "fr" | "en" | "ln" | "sw" | null): Promise<string[]> {
+        const seller = await signup(sellerPhone, "Vendeur Langue");
+        if (lang) await data.updateMe(seller.id, { lang });
+        const buyer = await signup(buyerPhone, "Acheteur Langue");
+        const item = await listing(seller.id);
+        const order = await data.createOrder(buyer.id, { itemIds: [item.id], deliveryMethod: "hand_delivery" });
+        await data.startPayment(order.id, buyer.id, { method: "mpesa", msisdn: "0821111111", idempotencyKey: `k-${order.id}` });
+        await env.flush();
+        await env.settleSms();
+        const phone = (await data.getUser(seller.id))!.phone;
+        return env.sentSms().filter((x) => x.to === phone && !/code/i.test(x.text)).map((x) => x.text);
+      }
+
+      it("SMS : un destinataire en anglais le reçoit en anglais, sans langue en français, en swahili en swahili", async () => {
+        expect(await smsToSeller("0811000601", "0821000602", "en")).toEqual([expect.stringMatching(/one of your listings has just been paid/)]);
+        expect(await smsToSeller("0811000603", "0821000604", null)).toEqual([expect.stringMatching(/une de tes annonces vient d'être payée/)]);
+        expect(await smsToSeller("0811000605", "0821000606", "fr")).toEqual([expect.stringMatching(/une de tes annonces vient d'être payée/)]);
+        expect(await smsToSeller("0811000607", "0821000608", "sw")).toEqual([expect.stringMatching(/imelipiwa/)]);
+        // lingala : pas de SMS traduit, repli sur le français (jamais un faux lingala)
+        expect(await smsToSeller("0811000609", "0821000610", "ln")).toEqual([expect.stringMatching(/une de tes annonces vient d'être payée/)]);
+      });
+
+      it("la notification interne se décrit dans la langue demandée", async () => {
+        const p = { itemTitle: "Robe", orderId: "o1", role: "seller" as const };
+        expect(describeNotification({ kind: "order_paid", payload: p }, "en").title).toBe("Order paid");
+        expect(describeNotification({ kind: "order_paid", payload: p }).title).toBe("Commande payée");
+        expect(describeNotification({ kind: "order_paid", payload: p }, "ln").title).toBe("Commande payée"); // repli sur le français
+      });
+    });
+    // ---- fin agent N
   });
 }

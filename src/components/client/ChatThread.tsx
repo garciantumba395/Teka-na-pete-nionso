@@ -1,15 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { INTL_LOCALE } from "@/i18n/config";
+import { useI18n } from "@/i18n/client";
 import { api, ApiError } from "./api";
 import { PhotoAttach } from "./PhotoAttach";
 import { ViewablePhoto } from "./PhotoView";
 import { useHydrated } from "./useHydrated";
 import type { ChatMessage } from "@/lib/types";
 
-// Fuseau fixe : le serveur et le navigateur doivent afficher la même heure (sinon erreur d'hydratation).
-const timeFmt = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Kinshasa" });
-const dayFmt = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", timeZone: "Africa/Kinshasa" });
 const POLL_MS = 4000;
 
 function merge(a: ChatMessage[], b: ChatMessage[]): ChatMessage[] {
@@ -20,6 +19,10 @@ function merge(a: ChatMessage[], b: ChatMessage[]): ChatMessage[] {
 
 export function ChatThread({ conversationId, initial, canWrite = true }: { conversationId: string; initial: ChatMessage[]; canWrite?: boolean }) {
   const hydrated = useHydrated();
+  const { t, locale } = useI18n();
+  // Fuseau fixe : le serveur et le navigateur doivent afficher la même heure (sinon erreur d'hydratation).
+  const timeFmt = useMemo(() => new Intl.DateTimeFormat(INTL_LOCALE[locale], { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Kinshasa" }), [locale]);
+  const dayFmt = useMemo(() => new Intl.DateTimeFormat(INTL_LOCALE[locale], { day: "numeric", month: "long", timeZone: "Africa/Kinshasa" }), [locale]);
   const [messages, setMessages] = useState<ChatMessage[]>(initial);
   const [text, setText] = useState("");
   const [photo, setPhoto] = useState<string | null>(null);
@@ -62,7 +65,7 @@ export function ChatThread({ conversationId, initial, canWrite = true }: { conve
       setText("");
       setPhoto(null);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Le message n'est pas parti. Réessaie.");
+      setError(err instanceof ApiError ? err.message : t("messages.send_failed"));
     } finally {
       setBusy(false);
     }
@@ -71,8 +74,8 @@ export function ChatThread({ conversationId, initial, canWrite = true }: { conve
   let lastDay = "";
   return (
     <div className="chat">
-      <div className="chat-log" role="log" aria-label="Messages" aria-live="polite" tabIndex={0}>
-        {messages.length === 0 && <p className="hint" style={{ textAlign: "center" }}>Aucun message pour l&apos;instant. Dis bonjour et pose ta question sur l&apos;article.</p>}
+      <div className="chat-log" role="log" aria-label={t("messages.log_label")} aria-live="polite" tabIndex={0}>
+        {messages.length === 0 && <p className="hint" style={{ textAlign: "center" }}>{t("messages.empty_thread")}</p>}
         {messages.map((m) => {
           const day = dayFmt.format(m.createdAt);
           const showDay = day !== lastDay;
@@ -81,12 +84,12 @@ export function ChatThread({ conversationId, initial, canWrite = true }: { conve
             <div key={m.id} style={{ display: "contents" }}>
               {showDay && <div className="chat-day">{day}</div>}
               <div className={`bubble ${m.kind === "system" ? "system" : m.mine ? "mine" : "theirs"}`}>
-                <span className="sr-only">{m.mine ? "Toi : " : "Lui ou elle : "}</span>
-                {m.photoUrl && <ViewablePhoto src={m.photoUrl} alt={`Photo envoyée par ${m.senderName ?? "un membre"}`} />}
+                <span className="sr-only">{m.mine ? t("messages.from_me") : t("messages.from_them")}</span>
+                {m.photoUrl && <ViewablePhoto src={m.photoUrl} alt={t("messages.photo_alt", { name: m.senderName ?? t("messages.member_fallback") })} />}
                 {m.body && <span style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{m.body}</span>}
                 <time className="bubble-time tnum" dateTime={new Date(m.createdAt).toISOString()}>{timeFmt.format(m.createdAt)}</time>
                 {m.flagged && (
-                  <span className="bubble-warn">Garde tes échanges et ton paiement dans l&apos;appli : c&apos;est ce qui te protège. Ne paie jamais en dehors.</span>
+                  <span className="bubble-warn">{t("messages.flagged")}</span>
                 )}
               </div>
             </div>
@@ -98,21 +101,21 @@ export function ChatThread({ conversationId, initial, canWrite = true }: { conve
       {canWrite ? (
         <form className="chat-form" onSubmit={send}>
           <div className="field" style={{ flex: 1 }}>
-            <label htmlFor="msg" className="sr-only">Ton message</label>
+            <label htmlFor="msg" className="sr-only">{t("messages.your_message")}</label>
             <textarea
-              id="msg" className="input" rows={2} maxLength={2000} value={text} placeholder="Écris ton message"
+              id="msg" className="input" rows={2} maxLength={2000} value={text} placeholder={t("messages.placeholder")}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
               aria-describedby={error ? "msg-err" : "msg-hint"}
             />
-            <span id="msg-hint" className="hint">Entrée envoie, Maj+Entrée va à la ligne.</span>
+            <span id="msg-hint" className="hint">{t("messages.keys_hint")}</span>
             <PhotoAttach value={photo} onChange={setPhoto} disabled={busy} />
             {error && <span id="msg-err" className="error" role="alert">{error}</span>}
           </div>
-          <button className="btn btn-primary" type="submit" disabled={busy || !hydrated || (text.trim().length === 0 && !photo)} aria-busy={busy || undefined}>Envoyer</button>
+          <button className="btn btn-primary" type="submit" disabled={busy || !hydrated || (text.trim().length === 0 && !photo)} aria-busy={busy || undefined}>{t("common.send")}</button>
         </form>
       ) : (
-        <p className="hint" style={{ textAlign: "center" }}>Ce membre a supprimé son compte : tu ne peux plus lui écrire.</p>
+        <p className="hint" style={{ textAlign: "center" }}>{t("messages.deleted_member")}</p>
       )}
     </div>
   );

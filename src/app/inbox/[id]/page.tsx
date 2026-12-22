@@ -3,18 +3,23 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ChatThread } from "@/components/client/ChatThread";
 import { AppBar, Avatar } from "@/components/ui";
+import { getT } from "@/i18n/server";
 import { getData } from "@/lib/data";
 import { currentUser } from "@/lib/session";
 import { isAppError } from "@/lib/types";
 import { parseIdOrNull } from "@/lib/schemas";
 
-export const metadata: Metadata = { title: "Conversation" };
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getT();
+  return { title: t("messages.conversation") };
+}
 
 export default async function ConversationPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const me = await currentUser();
   if (!me) redirect(`/signin?next=${encodeURIComponent(`/inbox/${id}`)}`);
   if (!parseIdOrNull(id)) notFound();
+  const { t } = await getT(me.lang);
   let conv;
   try {
     conv = await getData().getConversation(id, me.id);
@@ -31,7 +36,7 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
           <span className="lead" style={{ minWidth: 0 }}>
             <Avatar name={conv.counterpart.displayName} />
             <span style={{ minWidth: 0 }}>
-              <span className="hint" style={{ display: "block" }}>À propos de</span>
+              <span className="hint" style={{ display: "block" }}>{t("messages.about")}</span>
               <strong style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{conv.itemTitle}</strong>
             </span>
           </span>
