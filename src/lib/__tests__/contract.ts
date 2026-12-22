@@ -24,6 +24,8 @@ export interface ContractEnv {
   /** agent C : SMS « envoyés » par le fournisseur factice, et attente des envois en cours (ils ne bloquent jamais la méthode métier). */
   sentSms(): { to: string; text: string }[];
   settleSms(): Promise<void>;
+  /** agent U : change le prix ou la devise d'une annonce publiée (aucune méthode de DataLayer ne le permet encore). */
+  setItemPrice(itemId: string, priceMinor: number, currency: "USD" | "CDF"): Promise<void>;
   close?(): Promise<void>;
 }
 
@@ -2948,5 +2950,268 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
       });
     });
     // ---- fin agent N
+
+    // ---- agent U : offres de prix
+    describe("offres de prix (négociation)", () => {
+      const T = FEES.offers;
+      let phone = 0;
+      async function scene(over: Record<string, unknown> = {}) {
+        const seller = await signup(`08110007${String(10 + (phone = (phone + 1) % 80))}`, "Vendeur Offre");
+        const buyer = await signup(`08210007${String(10 + phone)}`, "Acheteur Offre");
+        const item = await listing(seller.id, { priceMinor: 10_000, ...over });
+        const conv = (await data.startConversation(buyer.id, item.id)).id;
+        const offer = async (amountMinor: number, currency: "USD" | "CDF" = "USD") => (await data.proposeOffer(conv, buyer.id, { amountMinor, currency })).offer!;
+        const accepted = async (amountMinor: number, currency: "USD" | "CDF" = "USD") => data.acceptOffer((await offer(amountMinor, currency)).id, seller.id);
+        const order = (who = buyer.id, offerIds?: string[]) => data.createOrder(who, { itemIds: [item.id], deliveryMethod: "hand_delivery", offerIds });
+        const pay = async (orderId: string) => {
+          await data.startPayment(orderId, buyer.id, { method: "mpesa", msisdn: "0821111111", idempotencyKey: `k-${orderId}` });
+          await env.flush();
+        };
+        const shown = async (id: string, viewer = buyer.id) => (await data.getConversation(conv, viewer)).messages.find((m) => m.offer?.id === id)!.offer!;
+        return { seller, buyer, item, conv, offer, accepted, order, pay, shown };
+      }
+
+      it("proposer : message « offer », bornes, devise, état et actions vus par chacun", async () => {
+        const s = await scene();
+        const form = (await data.getConversation(s.conv, s.buyer.id)).offerForm;
+        expect(form).toEqual({ priceMinor: 10_000, currency: "USD", minMinor: 5000, maxMinor: 9999 });
+        expect((await data.getConversation(s.conv, s.seller.id)).offerForm).toBeNull(); // le vendeur ne fait pas d'offre
+        for (const [amountMinor, currency] of [[10_000, "USD"], [12_000, "USD"], [4999, "USD"], [7000, "CDF"], [0, "USD"], [-5, "USD"], [7000.5, "USD"]] as const) {
+          const e = await rejects(data.proposeOffer(s.conv, s.buyer.id, { amountMinor, currency }));
+          expect([e.code, e.status], `${amountMinor} ${currency}`).toEqual(["VALIDATION", 422]);
+          expect(e.details?.amountMinor).toBeTruthy();
+        }
+        const m = await data.proposeOffer(s.conv, s.buyer.id, { amountMinor: 5000, currency: "USD" }); // le plancher exact est accepté
+        expect(m).toMatchObject({ kind: "offer", body: "", mine: true });
+        expect(m.offer).toMatchObject({ amountMinor: 5000, currency: "USD", status: "pending", actions: ["withdraw"], protectedPriceMinor: 5000 + protectionFee(5000, "USD"), expiresAt: env.now() + T.pendingTtlMs });
+        expect((await s.shown(m.offer!.id, s.seller.id)).actions).toEqual(["accept", "decline"]);
+        const v = await data.getConversation(s.conv, s.buyer.id);
+        expect(v.offerForm).toBeNull();
+        expect(v.lastMessageKind).toBe("offer");
+        expect((await data.listConversations(s.seller.id))[0]).toMatchObject({ lastMessageKind: "offer", lastMessage: "Offre de prix", unread: 0 });
+      });
+
+      it("francs congolais : montants entiers, plancher arrondi au franc supérieur, prix juste sous l'affiché accepté", async () => {
+        const s = await scene({ priceMinor: 3_500_100, currency: "CDF" });
+        expect((await data.getConversation(s.conv, s.buyer.id)).offerForm).toMatchObject({ minMinor: 1_750_100, maxMinor: 3_500_000 });
+        expect(code(await rejects(s.offer(2_000_050, "CDF")))).toBe("VALIDATION");
+        expect(code(await rejects(s.offer(1_750_000, "CDF")))).toBe("VALIDATION");
+        const o = await s.accepted(3_500_000, "CDF");
+        const order = await s.order(s.buyer.id, [o.id]);
+        expect([order.currency, order.totalMinor]).toEqual(["CDF", 3_500_000 + protectionFee(3_500_000, "CDF")]);
+      });
+
+      it("une seule offre en attente ; après retrait ou refus, une nouvelle est possible", async () => {
+        const s = await scene();
+        const a = await s.offer(6000);
+        expect(await rejects(s.offer(7000))).toMatchObject({ code: "OFFER_PENDING", status: 409 });
+        expect((await data.withdrawOffer(a.id, s.buyer.id)).status).toBe("withdrawn");
+        const b = await s.offer(6500);
+        expect((await data.declineOffer(b.id, s.seller.id)).status).toBe("declined");
+        for (const act of [() => data.acceptOffer(b.id, s.seller.id), () => data.declineOffer(b.id, s.seller.id), () => data.withdrawOffer(b.id, s.buyer.id)])
+          expect(await rejects(act())).toMatchObject({ code: "INVALID_STATE", status: 409 });
+        const c = await s.accepted(7000);
+        expect(c).toMatchObject({ status: "accepted", expiresAt: env.now() + T.acceptedTtlMs });
+        expect(await rejects(s.offer(6000))).toMatchObject({ code: "OFFER_ALREADY_ACCEPTED", status: 409 });
+        expect(code(await rejects(data.withdrawOffer(c.id, s.buyer.id)))).toBe("INVALID_STATE");
+      });
+
+      it("droits : tiers = 404 partout, vendeur sur sa propre annonce refusé, chacun n'a que ses actions", async () => {
+        const s = await scene();
+        const tiers = await signup("0821000799", "Tiers Offre");
+        expect(await rejects(data.proposeOffer(s.conv, s.seller.id, { amountMinor: 6000, currency: "USD" }))).toMatchObject({ code: "OWN_ITEM", status: 409 });
+        const o = await s.offer(6000);
+        for (const p of [
+          () => data.proposeOffer(s.conv, tiers.id, { amountMinor: 6000, currency: "USD" }), () => data.getConversation(s.conv, tiers.id),
+          () => data.acceptOffer(o.id, tiers.id), () => data.declineOffer(o.id, tiers.id), () => data.withdrawOffer(o.id, tiers.id),
+          () => data.acceptOffer(o.id, s.buyer.id), () => data.declineOffer(o.id, s.buyer.id), () => data.withdrawOffer(o.id, s.seller.id),
+          () => data.acceptOffer("00000000-0000-4000-8000-000000000000", s.seller.id), () => data.acceptOffer("pas-un-id", s.seller.id),
+        ]) expect((await rejects(p())).status).toBe(404);
+        expect((await s.shown(o.id)).status).toBe("pending");
+        await data.acceptOffer(o.id, s.seller.id);
+        expect(await data.getUsableOffer(s.item.id, tiers.id)).toBeNull();
+        expect(await data.getUsableOffer(s.item.id, s.seller.id)).toBeNull();
+        expect(await rejects(s.order(tiers.id, [o.id]))).toMatchObject({ code: "OFFER_UNAVAILABLE", status: 409 }); // l'offre d'un autre ne sert à rien
+        expect((await data.getItem(s.item.id))!.status).toBe("active");
+      });
+
+      it("expiration : 24 h pour répondre, puis 24 h pour commander (bornes exactes)", async () => {
+        const s = await scene();
+        const a = await s.offer(6000);
+        env.advance(T.pendingTtlMs - 1);
+        expect((await s.shown(a.id)).status).toBe("pending");
+        env.advance(1);
+        expect(await s.shown(a.id)).toMatchObject({ status: "expired", actions: [] });
+        expect(await rejects(data.acceptOffer(a.id, s.seller.id))).toMatchObject({ code: "OFFER_EXPIRED", status: 409 });
+        const b = await s.accepted(6500); // l'offre échue ne bloque pas la suivante
+        env.advance(T.acceptedTtlMs - 1);
+        expect((await data.getUsableOffer(s.item.id, s.buyer.id))?.id).toBe(b.id);
+        env.advance(1);
+        expect(await data.getUsableOffer(s.item.id, s.buyer.id)).toBeNull();
+        expect(code(await rejects(s.order(s.buyer.id, [b.id])))).toBe("OFFER_UNAVAILABLE"); // jamais le prix public sans prévenir
+        expect((await s.order()).totalMinor).toBe(10_000 + protectionFee(10_000, "USD"));
+      });
+
+      it("commande au prix négocié : article, frais, total, grand livre équilibré et versement au vendeur ; le prix public ne bouge pas", async () => {
+        const s = await scene();
+        const o = await s.accepted(6000);
+        expect((await data.getItem(s.item.id))!.priceMinor).toBe(10_000);
+        const order = await s.order(); // appliqué par le serveur même si l'écran n'annonce rien
+        const fee = protectionFee(6000, "USD");
+        expect(order).toMatchObject({ itemsMinor: 6000, protectionFeeMinor: fee, totalMinor: 6000 + fee });
+        expect((await data.getOrder(order.id, s.buyer.id)).items[0].priceMinor).toBe(6000);
+        expect(await s.shown(o.id)).toMatchObject({ status: "used", orderId: order.id, actions: [] });
+        await s.pay(order.id);
+        expect(await account("order_escrow")).toBe(-(6000 + fee));
+        await data.confirmDelivery(order.id, s.seller.id, await data.getHandoverCode(order.id, s.buyer.id));
+        expect((await data.getWallet(s.seller.id)).balances.find((b) => b.currency === "USD")?.availableMinor).toBe(6000);
+        expect(await account("order_escrow")).toBe(0);
+        expect(await account("platform_revenue")).toBe(-fee);
+        expect(await ledgerSum("USD")).toBe(0);
+        expect((await data.getItem(s.item.id))!.priceMinor).toBe(10_000);
+      });
+
+      it("annulation après paiement : remboursement EXACT au prix négocié, puis l'offre resert jusqu'à sa date limite", async () => {
+        const s = await scene();
+        const o = await s.accepted(6000);
+        const first = await s.order();
+        await s.pay(first.id);
+        await data.cancelOrder(first.id, s.seller.id);
+        const refund = (await env.ledger()).filter((e) => e.account === "psp_clearing").map((e) => e.amountMinor).sort((a, b) => a - b);
+        expect(refund).toEqual([-first.totalMinor, first.totalMinor]);
+        expect(first.totalMinor).toBe(6000 + protectionFee(6000, "USD"));
+        expect(await account("order_escrow")).toBe(0);
+        expect(await ledgerSum("USD")).toBe(0);
+        expect(await s.shown(o.id)).toMatchObject({ status: "accepted", orderId: null, actions: ["order"] });
+        const second = await s.order(s.buyer.id, [o.id]);
+        expect(second.itemsMinor).toBe(6000);
+        env.advance(FEES.orderPaymentTtlMs + 1); // non payée : expirée, l'offre redevient utilisable
+        expect((await data.getUsableOffer(s.item.id, s.buyer.id))?.id).toBe(o.id);
+        const third = await s.order(s.buyer.id, [o.id]);
+        expect(third.itemsMinor).toBe(6000);
+        await data.cancelOrder(third.id, s.buyer.id);
+        env.advance(T.acceptedTtlMs);
+        expect((await s.shown(o.id)).status).toBe("expired");
+        expect((await s.order()).itemsMinor).toBe(10_000);
+        expect((await data.getOrder(first.id, s.buyer.id)).items[0].priceMinor).toBe(6000); // l'historique garde le prix payé
+      });
+
+      it("commande remboursée après litige : l'offre reste consommée", async () => {
+        const s = await scene();
+        const o = await s.accepted(6000);
+        const order = await s.order();
+        await s.pay(order.id);
+        const d = await data.openDispute(order.id, s.buyer.id, { reason: "not_received", description: "Je n'ai rien reçu du vendeur." });
+        await data.resolveDispute(S("user-support-1"), d.id, "refund_buyer");
+        expect((await data.getOrder(order.id, s.buyer.id)).status).toBe("refunded");
+        expect((await s.shown(o.id)).status).toBe("used");
+        expect(await data.getUsableOffer(s.item.id, s.buyer.id)).toBeNull();
+        expect(await account("order_escrow")).toBe(0);
+        expect(await ledgerSum("USD")).toBe(0);
+      });
+
+      it("premier arrivé : un autre acheteur achète au prix affiché ; l'offre ne sert plus et rien ne s'accepte sur un article pris", async () => {
+        const s = await scene();
+        const other = await signup("0821000798", "Autre Acheteur");
+        const conv2 = (await data.startConversation(other.id, s.item.id)).id;
+        const pending = (await data.proposeOffer(conv2, other.id, { amountMinor: 5500, currency: "USD" })).offer!;
+        const o = await s.accepted(6000);
+        const taken = await s.order(other.id);
+        expect(taken.itemsMinor).toBe(10_000);
+        expect(await rejects(s.order(s.buyer.id, [o.id]))).toMatchObject({ code: "ITEM_UNAVAILABLE", status: 409 });
+        expect(await s.shown(o.id)).toMatchObject({ status: "accepted", itemAvailable: false, actions: [] });
+        expect(await data.getUsableOffer(s.item.id, s.buyer.id)).toBeNull();
+        expect(await rejects(data.acceptOffer(pending.id, s.seller.id))).toMatchObject({ code: "ITEM_UNAVAILABLE", status: 409 });
+        const third = await signup("0821000797", "Troisième");
+        const conv3 = (await data.startConversation(third.id, s.item.id)).id;
+        expect((await data.getConversation(conv3, third.id)).offerForm).toBeNull();
+        expect(await rejects(data.proposeOffer(conv3, third.id, { amountMinor: 6000, currency: "USD" }))).toMatchObject({ code: "ITEM_UNAVAILABLE", status: 409 });
+        expect((await data.declineOffer(pending.id, s.seller.id)).status).toBe("declined"); // refuser reste possible
+      });
+
+      it("prix de l'annonce modifié : l'offre reste exacte ; devise changée ou prix descendu au niveau de l'offre : caduque", async () => {
+        const s = await scene();
+        const o = await s.accepted(6000);
+        await env.setItemPrice(s.item.id, 20_000, "USD");
+        expect((await data.getUsableOffer(s.item.id, s.buyer.id))?.amountMinor).toBe(6000);
+        await env.setItemPrice(s.item.id, 6001, "USD");
+        expect((await s.shown(o.id)).status).toBe("accepted");
+        await env.setItemPrice(s.item.id, 6000, "USD");
+        expect(await s.shown(o.id)).toMatchObject({ status: "lapsed", actions: [] });
+        expect(code(await rejects(s.order(s.buyer.id, [o.id])))).toBe("OFFER_UNAVAILABLE");
+        await env.setItemPrice(s.item.id, 3_500_000, "CDF");
+        expect((await s.shown(o.id)).status).toBe("lapsed");
+        const order = await s.order();
+        expect([order.currency, order.itemsMinor]).toEqual(["CDF", 3_500_000]); // jamais 60 $ lus comme des francs
+
+        const p = await scene();
+        const pending = await p.offer(6000);
+        await env.setItemPrice(p.item.id, 3_500_000, "CDF");
+        expect(await rejects(data.acceptOffer(pending.id, p.seller.id))).toMatchObject({ code: "OFFER_LAPSED", status: 409 });
+        expect((await p.offer(2_000_000, "CDF")).status).toBe("pending"); // l'offre caduque ne bloque pas la suivante
+        expect((await p.shown(pending.id)).status).toBe("expired");
+      });
+
+      it("modifier le prix après la commande ne change pas la commande affichée", async () => {
+        const s = await scene();
+        await s.accepted(6000);
+        const order = await s.order();
+        await env.setItemPrice(s.item.id, 9000, "USD");
+        const v = await data.getOrder(order.id, s.buyer.id);
+        expect([v.items[0].priceMinor, v.itemsMinor]).toEqual([6000, 6000]);
+      });
+
+      it("lot : le prix négocié s'applique à la ligne concernée, dans le panier et dans la commande ; tout est consommé ensemble", async () => {
+        const s = await scene();
+        const second = await listing(s.seller.id, { priceMinor: 4000 });
+        const o = await s.accepted(6000);
+        await data.addToCart(s.buyer.id, s.item.id);
+        const lot = (await data.addToCart(s.buyer.id, second.id)).lots[0];
+        expect(lot.lines.find((l) => l.itemId === s.item.id)).toMatchObject({ priceMinor: 6000, offer: { id: o.id, listPriceMinor: 10_000 } });
+        expect(lot.lines.find((l) => l.itemId === second.id)).toMatchObject({ priceMinor: 4000, offer: null });
+        expect(lot).toMatchObject({ itemsMinor: 10_000, protectionFeeMinor: protectionFee(10_000, "USD") });
+        const order = await data.createOrder(s.buyer.id, { itemIds: [s.item.id, second.id], deliveryMethod: "hand_delivery", offerIds: [o.id] });
+        expect([order.itemsMinor, order.totalMinor]).toEqual([10_000, lot.totalMinor]);
+        expect((await data.getOrder(order.id, s.buyer.id)).items.map((i) => i.priceMinor).sort((a, b) => a - b)).toEqual([4000, 6000]);
+        await s.pay(order.id);
+        expect(await account("order_escrow")).toBe(-order.totalMinor);
+        await data.cancelOrder(order.id, s.seller.id);
+        expect(await account("order_escrow")).toBe(0);
+        expect(await ledgerSum("USD")).toBe(0);
+        expect((await s.shown(o.id)).status).toBe("accepted");
+      });
+
+      it("notifications : à l'autre partie seulement, une par événement, sans SMS ; lues à l'ouverture de la conversation", async () => {
+        const s = await scene();
+        await env.settleSms();
+        const sms = env.sentSms().length;
+        const kinds = async (id: string) => (await data.listNotifications(id)).items.filter((n) => n.kind.startsWith("offer_")).map((n) => n.kind).sort();
+        const a = await s.offer(6000);
+        await rejects(s.offer(6000));
+        expect([await kinds(s.seller.id), await kinds(s.buyer.id)]).toEqual([["offer_received"], []]);
+        const n = (await data.listNotifications(s.seller.id)).items.find((x) => x.kind === "offer_received")!;
+        expect(describeNotification(n)).toMatchObject({ title: "Nouvelle offre de prix", href: `/inbox/${s.conv}` });
+        await data.withdrawOffer(a.id, s.buyer.id);
+        const b = await s.offer(6100);
+        await data.declineOffer(b.id, s.seller.id);
+        await rejects(data.declineOffer(b.id, s.seller.id));
+        await s.accepted(6200);
+        expect(await kinds(s.seller.id)).toEqual(["offer_received", "offer_received", "offer_received", "offer_withdrawn"]);
+        expect(await kinds(s.buyer.id)).toEqual(["offer_accepted", "offer_declined"]);
+        await data.getConversation(s.conv, s.buyer.id);
+        expect((await data.listNotifications(s.buyer.id)).items.filter((x) => x.kind.startsWith("offer_") && !x.read)).toEqual([]);
+        expect(await data.countUnreadNotifications(s.seller.id)).toBeGreaterThan(0); // celles de l'autre ne bougent pas
+        await env.settleSms();
+        expect(env.sentSms()).toHaveLength(sms);
+      });
+
+      it("compte supprimé : plus d'offre ni d'acceptation avec un membre parti", async () => {
+        const s = await scene();
+        const o = await s.offer(6000);
+        await data.deleteAccount(s.buyer.id);
+        expect(await rejects(data.acceptOffer(o.id, s.seller.id))).toMatchObject({ code: "MEMBER_DELETED", status: 409 });
+      });
+    });
+    // ---- fin agent U
   });
 }

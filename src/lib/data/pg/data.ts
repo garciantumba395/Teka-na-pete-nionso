@@ -2156,7 +2156,9 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
           const current = (await c.query(`${OFFER_SELECT} where o.conversation_id = $1`, [conversationId])).rows.map(offerFacts);
           assertProposable({ status: it.status, priceMinor: it.price_minor, currency: it.currency }, current, input, now(), fees);
           const t = now();
-          await c.query(`update offers set status = 'expired' where conversation_id = $1 and status = 'pending'`, [conversationId]); // échue ou caduque : elle laisse la place
+          // Échue ou caduque (assertProposable l'a vérifié) : elle laisse la place. Seulement celles qui ont été LUES : jamais une offre arrivée entre-temps.
+          const stale = current.filter((o) => o.status === "pending").map((o) => o.id);
+          if (stale.length) await c.query(`update offers set status = 'expired' where id = any($1::uuid[])`, [stale]);
           const row = (await c.query(
             `insert into offers (conversation_id, item_id, buyer_id, amount_minor, currency, status, expires_at, created_at) values ($1,$2,$3,$4,$5,'pending',$6,$7) returning *`,
             [conversationId, cv.item_id, buyerId, input.amountMinor, it.currency, ts(t + fees.offers.pendingTtlMs), ts(t)])).rows[0];
