@@ -35,6 +35,17 @@ export default defineNamespace({
   },
   ln: {},
   sw: {
+    failure_insufficient: "Salio la akaunti yako ya mobile money halitoshi.",
+    failure_refused: "Malipo yamekataliwa.",
+    pending_title: "Thibitisha malipo kwenye simu yako",
+    pending_body: "Weka namba yako ya siri ujumbe utakapoonekana. Usifunge ukurasa huu, unajisasisha wenyewe.",
+    reserved: "Bidhaa imehifadhiwa kwa",
+    refused_title: "Malipo yamekataliwa",
+    cannot_pay: "Haiwezekani kulipa",
     method: "Njia ya malipo",
+    number_label: "Namba ya simu itakayolipa",
+    number_hint: "Utapokea ombi la kuthibitisha kwenye namba hii.",
+    pay_button: "Lipa {total}",
+    cancel_order: "Ghairi oda",
   },
 });

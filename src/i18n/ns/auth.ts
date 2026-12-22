@@ -47,7 +47,7 @@ export default defineNamespace({
   },
   ln: {
     title: "Kokota",
-    phone_label: "Nimero ya téléphone",
+    phone_label: "Nimero ya telefone",
     phone_hint: "Tokotinda yo code na SMS.",
     send_code: "Zwa code",
     code_label: "Code ya SMS",
@@ -61,6 +61,7 @@ export default defineNamespace({
     resend_in: "Tinda lisusu sima ya {n} s",
     resend: "Tinda code lisusu",
     name_label: "Tobyangaka yo boni?",
+    name_hint: "Basombi mpe bateki bakomona nkombo oyo.",
     create_account: "Kosala compte na ngai",
   },
   sw: {

@@ -36,6 +36,9 @@ export default defineNamespace({
   ln: {
     not_found_title: "Page emonani te",
     back_home: "Zonga na accueil",
+    error_title: "Likambo moko etamboli malamu te",
+    error_body: "Ezali mbeba na yo te. Tala réseau na yo mpe meka lisusu.",
+    install_title: "Tya appli na telefone na yo",
   },
   sw: {
     error_unexpected: "Hitilafu isiyotarajiwa.",
@@ -44,6 +47,11 @@ export default defineNamespace({
     back_home: "Rudi mwanzo",
     error_title: "Kuna tatizo limetokea",
     error_body: "Si kosa lako. Angalia mtandao wako kisha ujaribu tena.",
+    install_aria: "Sakinisha programu",
+    install_title: "Sakinisha programu kwenye simu yako",
+    install_prompt_body: "Inafunguka kwa mguso mmoja na kupakia haraka zaidi, hata mtandao ukiwa wa polepole.",
+    install_ios_body: "Gusa kitufe cha Kushiriki kwenye kivinjari chako, kisha “Ongeza kwenye skrini ya mwanzo”: itafunguka kama programu.",
     install_button: "Sakinisha",
+    install_close: "Funga ujumbe wa kusakinisha programu",
   },
 });

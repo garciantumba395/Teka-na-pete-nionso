@@ -30,7 +30,12 @@ export default defineNamespace({
   },
   ln: {
     you: "Yo",
+    photo_attach: "Bakisa foto",
     photo_choose: "Pona foto",
+    photo_remove: "Longola foto",
+    photo_preparing: "Foto ezali kobongisama…",
+    photo_preparing_sr: "Foto ezali kobongisama",
+    photo_unreadable: "Tokoki kofungola foto oyo te. Meka foto ya JPEG to PNG.",
   },
   sw: {
     error_unexpected: "Hitilafu isiyotarajiwa.",

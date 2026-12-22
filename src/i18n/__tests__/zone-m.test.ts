@@ -50,7 +50,9 @@ describe("zone M : pluriel, erreurs de saisie, montants, dates", () => {
     expect(translatorFor("fr")("orders.attempts_left", { count: 3 })).toBe("Il te reste 3 essais.");
     expect(translatorFor("en")("orders.attempts_left", { count: 1 })).toBe("You have 1 attempt left.");
     expect(translatorFor("en")("orders.attempts_left", { count: 4 })).toBe("You have 4 attempts left.");
-    expect(translatorFor("sw")("orders.attempts_left", { count: 2 })).toBe("Il te reste 2 essais."); // repli français : absent en sw volontairement
+    expect(translatorFor("sw")("orders.attempts_left", { count: 1 })).toBe("Umebakiwa na jaribio 1.");
+    expect(translatorFor("sw")("orders.attempts_left", { count: 2 })).toBe("Umebakiwa na majaribio 2.");
+    expect(translatorFor("ln")("orders.attempts_left", { count: 2 })).toBe("Il te reste 2 essais."); // repli français : absent en ln volontairement
     expect(translatorFor("fr")("misc_m.order_detail_lot", { count: 3 })).toBe("Détail du lot (3 articles)");
     expect(translatorFor("en")("misc_m.order_detail_lot", { count: 3 })).toBe("Bundle details (3 items)");
   });

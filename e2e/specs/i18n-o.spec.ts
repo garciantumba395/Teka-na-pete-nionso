@@ -31,7 +31,7 @@ test.describe("I18N-O Messages serveur multilingues", () => {
     await ctx.close();
   });
 
-  test("I18N-O-3 erreur 404 métier traduite (en, sw) ; ln et sw retombent sur le français pour un message d'argent non relu", async ({ makeActor }) => {
+  test("I18N-O-3 erreur 404 métier traduite (en, sw) ; ln retombe sur le français pour un message d'argent non relu", async ({ makeActor }) => {
     const a = await makeActor("Membre Messages");
     const missing = "00000000-0000-4000-8000-000000000000";
     const msg = async (path: string, init?: { method?: "GET" | "POST"; data?: unknown }) => {
@@ -45,12 +45,14 @@ test.describe("I18N-O Messages serveur multilingues", () => {
     expect((await msg(`/api/v1/orders/${missing}`)).message).toBe("Order not found.");
     await setCookie(a.context, "sw");
     expect((await msg(`/api/v1/orders/${missing}`)).message).toBe("Oda haipatikani.");
-    // Message d'argent : ln et sw absents volontairement -> français ; en traduit.
+    // Message d'argent : ln absent volontairement -> français ; en et sw traduits.
     const payout = { amountMinor: 1, currency: "USD", method: "mpesa", msisdn: "0821111111", idempotencyKey: crypto.randomUUID() };
     const frPay = await (async () => { await setCookie(a.context, "fr"); return msg("/api/v1/payouts", { method: "POST", data: payout }); })();
     expect(frPay.status).toBeGreaterThanOrEqual(400);
-    await setCookie(a.context, "sw");
+    await setCookie(a.context, "ln");
     expect((await msg("/api/v1/payouts", { method: "POST", data: { ...payout, idempotencyKey: crypto.randomUUID() } })).message).toBe(frPay.message);
+    await setCookie(a.context, "sw");
+    expect((await msg("/api/v1/payouts", { method: "POST", data: { ...payout, idempotencyKey: crypto.randomUUID() } })).message).not.toBe(frPay.message);
     await setCookie(a.context, "en");
     const enPay = await msg("/api/v1/payouts", { method: "POST", data: { ...payout, idempotencyKey: crypto.randomUUID() } });
     expect(enPay.message).not.toBe(frPay.message);
