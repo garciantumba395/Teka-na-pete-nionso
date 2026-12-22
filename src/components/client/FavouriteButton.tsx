@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Icon } from "@/components/icons";
 import { api, ApiError } from "./api";
 import { useHydrated } from "./useHydrated";
+import { useI18n } from "@/i18n/client";
 
 /**
  * Cœur « favori » d'une annonce. Bouton INDÉPENDANT (jamais dans le lien de la carte) : il ne fait pas naviguer.
@@ -15,6 +16,7 @@ import { useHydrated } from "./useHydrated";
 export function FavouriteButton({
   itemId, favourited, count, variant = "card",
 }: { itemId: string; favourited: boolean; count: number; variant?: "card" | "detail" | "list" }) {
+  const { t } = useI18n();
   const router = useRouter();
   const hydrated = useHydrated();
   const [on, setOn] = useState(favourited);
@@ -39,7 +41,7 @@ export function FavouriteButton({
       }
     } catch (e) {
       if (e instanceof ApiError && e.code === "UNAUTHENTICATED") return; // api() renvoie déjà vers la connexion
-      setError(e instanceof ApiError ? e.message : "Erreur inattendue.");
+      setError(e instanceof ApiError ? e.message : t("ui.error_unexpected"));
     } finally {
       setBusy(false);
     }
@@ -50,7 +52,7 @@ export function FavouriteButton({
       <button
         type="button"
         className="fav-btn"
-        aria-label={on ? "Retirer des favoris" : "Ajouter aux favoris"}
+        aria-label={on ? t("catalog.fav_remove") : t("catalog.fav_add")}
         aria-pressed={on}
         aria-describedby={descId}
         data-count={n}
@@ -61,7 +63,7 @@ export function FavouriteButton({
         <Icon name="heart" fill={on} />
         {/* le nombre est dessiné en CSS (data-count) : du texte visible dans le bouton devrait faire partie de son nom accessible */}
       </button>
-      <span id={descId} className="sr-only">{n === 0 ? "Aucun favori" : `${n} favori${n > 1 ? "s" : ""}`}</span>
+      <span id={descId} className="sr-only">{n === 0 ? t("catalog.fav_none") : t("catalog.favourites_count", { count: n })}</span>
       {error ? <span className="error fav-error" role="alert">{error}</span> : null}
     </div>
   );

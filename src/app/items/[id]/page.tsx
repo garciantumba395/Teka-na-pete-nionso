@@ -11,53 +11,59 @@ import { AppBar, Avatar, Banner, PriceTag, Stars } from "@/components/ui";
 import { getData } from "@/lib/data";
 import { formatMoney } from "@/lib/money";
 import { currentUser } from "@/lib/session";
-import { CONDITIONS } from "@/lib/validation";
+import { getT } from "@/i18n/server";
+import { categoryLabel } from "@/lib/categories";
+import type { Category } from "@/lib/types";
 
 type Props = { params: Promise<{ id: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
-  const item = await getData().getItem(id, (await currentUser())?.id);
-  return { title: item ? item.title : "Annonce introuvable" };
+  const me = await currentUser();
+  const { t } = await getT(me?.lang);
+  const item = await getData().getItem(id, me?.id);
+  return { title: item ? item.title : t("catalog.item_not_found") };
 }
 
 export default async function ItemPage({ params }: Props) {
   const { id } = await params;
   const me = await currentUser();
+  const { t, locale } = await getT(me?.lang);
   const item = await getData().getItem(id, me?.id);
   if (!item) notFound();
   const inCart = me ? (await getData().getCart(me.id)).lots.some((l) => l.lines.some((x) => x.itemId === item.id)) : false; // ---- agent J
 
   const own = me?.id === item.sellerId;
   const available = item.status === "active";
-  const condition = CONDITIONS.find((c) => c.value === item.condition)?.label ?? "";
+  const condition = t(`catalog.condition_${item.condition}`);
+  const categoryNames = (item as { categoryNames?: Category["names"] }).categoryNames; // renseigné par la couche de données (agent P)
   const facts: [string, string][] = [
-    ["État", condition],
-    ["Catégorie", item.categoryName],
-    ["Marque", item.brand ?? "Non précisée"],
-    ["Taille", item.sizeLabel ?? "Non précisée"],
+    [t("catalog.condition"), condition],
+    [t("catalog.category"), categoryLabel({ name: item.categoryName, names: categoryNames }, locale)],
+[t("catalog.brand"), item.brand ?? t("catalog.fact_not_specified")],
+    [t("catalog.size"), item.sizeLabel ?? t("catalog.fact_not_specified")],
   ];
 
   return (
     <div style={{ maxWidth: "var(--layout-content-max)", margin: "0 auto" }}>
-      <AppBar title="Annonce" back="/" />
+      <AppBar title={t("catalog.item_title")} back="/" />
       <div className="page">
         <div className="split">
           <div className="stack">
             {item.photos.length > 0 ? (
-              <div className="gallery" role="group" aria-roledescription="carrousel" aria-label={`Photos de ${item.title}`} tabIndex={0}>
+              <div className="gallery" role="group" aria-roledescription="carrousel" aria-label={t("catalog.photos_of", { title: item.title })} tabIndex={0}>
                 {item.photos.map((src, i) => (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img key={i} src={src} alt={`Photo ${i + 1} sur ${item.photos.length} : ${item.title}`} width={300} height={400} loading={i === 0 ? "eager" : "lazy"} decoding="async" />
+                  <img key={i} src={src} alt={t("catalog.photo_alt", { n: i + 1, total: item.photos.length, title: item.title })} width={300} height={400} loading={i === 0 ? "eager" : "lazy"} decoding="async" />
                 ))}
               </div>
             ) : (
-              <div className="empty"><span className="muted">Pas de photo</span></div>
+              <div className="empty"><span className="muted">{t("catalog.no_photo")}</span></div>
             )}
-            {item.photos.length > 1 && <span className="hint">{item.photos.length} photos, fais défiler pour les voir.</span>}
-            {item.status === "sold" && <Banner kind="ok" title="Vendu">Cet article a trouvé preneur.</Banner>}
-            {item.status === "reserved" && <Banner kind="warn" title="Réservé">Un acheteur est en train de le payer. Reviens dans quelques minutes.</Banner>}
-            {own && item.status !== "sold" && <Banner kind="info" title="C'est ton annonce">Tu seras prévenu à l&apos;achat.</Banner>}
+            {item.photos.length > 1 && <span className="hint">{t("catalog.photos_scroll", { count: item.photos.length })}</span>}
+            {item.status === "sold" && <Banner kind="ok" title={t("ui.sold")}>{t("catalog.sold_body")}</Banner>}
+            {item.status === "reserved" && <Banner kind="warn" title={t("ui.reserved")}>{t("catalog.reserved_body")}</Banner>}
+            {own && item.status !== "sold" && <Banner kind="info" title={t("catalog.own_title")}>{t("catalog.own_body")}</Banner>}
           </div>
 
           <div className="stack-lg">
@@ -67,19 +73,19 @@ export default async function ItemPage({ params }: Props) {
               {!own && (item.status === "active" || item.status === "reserved" || item.status === "sold") && (
                 <FavouriteButton itemId={item.id} favourited={item.favourited} count={item.favouriteCount} variant="detail" />
               )}
-              {own && item.favouriteCount > 0 && <span className="hint">{item.favouriteCount} favori{item.favouriteCount > 1 ? "s" : ""}</span>}
+              {own && item.favouriteCount > 0 && <span className="hint">{t("catalog.favourites_count", { count: item.favouriteCount })}</span>}
               {item.protectedPriceMinor > item.priceMinor && (
                 <p className="hint" style={{ margin: 0 }}>
-                  La protection acheteur ({formatMoney(item.protectedPriceMinor - item.priceMinor, item.currency)}) garde ton argent en sécurité jusqu&apos;à la remise de l&apos;article.
+                  {t("catalog.protection_note", { amount: formatMoney(item.protectedPriceMinor - item.priceMinor, item.currency, locale) })}
                 </p>
               )}
             </div>
 
-            <dl className="kv" aria-label="Détails de l'article">
+            <dl className="kv" aria-label={t("catalog.details_label")}>
               {facts.map(([k, v]) => (
                 <div key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v}</dd></div>
               ))}
-              {item.areaName && <><dt>Lieu</dt><dd><Icon name="pin" size={14} /> {item.areaName}</dd></>}
+              {item.areaName && <><dt>{t("catalog.fact_place")}</dt><dd><Icon name="pin" size={14} /> {item.areaName}</dd></>}
             </dl>
 
             {item.description && <p style={{ margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{item.description}</p>}
@@ -93,12 +99,12 @@ export default async function ItemPage({ params }: Props) {
               <Icon name="chev" />
             </Link>
 
-            {!own && <Link href={`/report?type=item&id=${item.id}`} className="btn btn-ghost" style={{ justifySelf: "start" }}>Signaler cette annonce</Link>}
+            {!own && <Link href={`/report?type=item&id=${item.id}`} className="btn btn-ghost" style={{ justifySelf: "start" }}>{t("catalog.report_listing")}</Link>}
             {available && !own ? (
               <DeliveryPicker itemId={item.id} currency={item.currency} protectedPriceMinor={item.protectedPriceMinor} />
             ) : (
-              <Banner kind="info" title="Remise en main propre">
-                Tu paies sur l&apos;appli, tu vérifies l&apos;article, puis tu donnes un code au vendeur. Il ne reçoit l&apos;argent qu&apos;à ce moment-là.
+              <Banner kind="info" title={t("catalog.handover_title")}>
+                {t("catalog.handover_body")}
               </Banner>
             )}
           </div>
@@ -110,9 +116,9 @@ export default async function ItemPage({ params }: Props) {
       )}
       {available && !own && (
         <div className="cta-bar cta-bar-3">
-          <div className="cta-sec"><StartChatButton itemId={item.id} label="Écrire" /></div>
+          <div className="cta-sec"><StartChatButton itemId={item.id} label={t("catalog.write")} /></div>
           <div className="cta-sec"><AddToCartButton itemId={item.id} inCart={inCart} /></div>
-          <BuyButton itemId={item.id} label={`Acheter · ${formatMoney(item.protectedPriceMinor, item.currency)}`} />
+          <BuyButton itemId={item.id} label={t("catalog.buy", { price: formatMoney(item.protectedPriceMinor, item.currency, locale) })} />
         </div>
       )}
     </div>

@@ -4,8 +4,10 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiError } from "./api";
 import { courierProblem, useDelivery } from "./DeliveryChoice";
+import { useI18n } from "@/i18n/client";
 
 export function BuyButton({ itemId, label }: { itemId: string; label: string }) {
+  const { t } = useI18n();
   const router = useRouter();
   const delivery = useDelivery();
   const [busy, setBusy] = useState(false);
@@ -31,7 +33,7 @@ export function BuyButton({ itemId, label }: { itemId: string; label: string }) 
         router.push(`/signin?next=${encodeURIComponent(`/items/${itemId}`)}`);
         return;
       }
-      setError(e instanceof ApiError ? e.message : "Erreur inattendue.");
+      setError(e instanceof ApiError ? e.message : t("ui.error_unexpected"));
       setBusy(false);
     }
   }
