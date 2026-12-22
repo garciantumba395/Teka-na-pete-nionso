@@ -330,8 +330,10 @@ export interface ChatMessage {
   /** true si le message vient du membre qui consulte. */
   mine: boolean;
   /** « system » : message de la plateforme (pas d'expéditeur). */
-  kind: "text" | "system" | "image";
+  kind: "text" | "system" | "image" | "offer";
   body: string;
+  /** Offre de prix (kind « offer ») : état et actions du point de vue du membre qui consulte. */
+  offer?: OfferView | null;
   /** Photo jointe (kind « image ») : adresse privée, lisible seulement par les deux participants. */
   photoUrl: string | null;
   /** Nom de l'expéditeur (texte alternatif de la photo). null pour un message de la plateforme. */
@@ -348,13 +350,47 @@ export interface ConversationSummary {
   itemPhoto: string | null;
   counterpart: PublicProfile;
   lastMessage: string | null;
+  /** Type du dernier message : l'écran écrit « Offre de prix » dans la langue du membre quand c'est « offer ». */
+  lastMessageKind?: ChatMessage["kind"] | null;
   lastMessageAt: number | null;
   unread: number;
 }
 
 export interface ConversationView extends ConversationSummary {
   messages: ChatMessage[];
+  /** agent U : bornes du formulaire d'offre, ou null si ce membre ne peut pas faire d'offre maintenant. */
+  offerForm: OfferForm | null;
 }
+
+// ---- agent U : offres de prix (règles : src/lib/offers.ts)
+/** used : une commande l'a consommée ; lapsed : caduque, le prix ou la devise de l'annonce a changé. */
+export type OfferStatus = "pending" | "accepted" | "declined" | "withdrawn" | "expired" | "used" | "lapsed";
+export type OfferAction = "accept" | "decline" | "withdraw" | "order";
+
+export interface OfferView {
+  id: string;
+  itemId: string;
+  amountMinor: number;
+  currency: Currency;
+  /** Prix convenu + frais de protection calculés par le serveur (hors livraison). */
+  protectedPriceMinor: number;
+  status: OfferStatus;
+  itemAvailable: boolean;
+  createdAt: number;
+  /** En attente : fin du délai de réponse. Acceptée : fin du délai pour commander. */
+  expiresAt: number;
+  /** Commande qui a consommé l'offre (état « used »). */
+  orderId: string | null;
+  actions: OfferAction[];
+}
+
+export interface OfferForm {
+  priceMinor: number;
+  currency: Currency;
+  minMinor: number;
+  maxMinor: number;
+}
+// ---- fin agent U
 
 // ------------------------------------------------------------------------------------------------ litiges
 export type DisputeReason = "not_received" | "damaged" | "not_as_described" | "other";
@@ -446,7 +482,10 @@ export interface CartLine {
   itemId: string;
   title: string;
   photo: string | null;
+  /** Prix payé par ce membre : le prix convenu s'il a une offre acceptée, sinon le prix affiché. */
   priceMinor: number;
+  /** agent U : offre acceptée appliquée à cette ligne (et prix affiché de l'annonce), sinon null. */
+  offer: { id: string; listPriceMinor: number } | null;
   currency: Currency;
   available: boolean;
   /** « reserved » : un autre acheteur le paie ; « sold » ; « unavailable » : retiré ou masqué. */

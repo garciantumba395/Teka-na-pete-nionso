@@ -36,7 +36,7 @@ export default async function InboxPage() {
                     <span style={{ minWidth: 0 }}>
                       <strong style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.counterpart.displayName}</strong>
                       <span className="hint" style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.itemTitle}</span>
-                      <span className="muted" style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.lastMessage ?? t("messages.no_message_yet")}</span>
+                      <span className="muted" style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.lastMessageKind === "offer" ? t("offers.label") : c.lastMessage ?? t("messages.no_message_yet")}</span>
                     </span>
                   </span>
                   {c.unread > 0 ? <span className="chip" aria-label={t("messages.unread_aria", { count: c.unread })}>{c.unread}</span> : <Icon name="chev" />}

@@ -66,7 +66,8 @@ function LotCard({ lot, lotKey, open, onOpen, splitNote }: { lot: CartLot; lotKe
       const body = delivery.method === "courier"
         ? { itemIds: lot.orderableItemIds, deliveryMethod: "courier", deliveryAreaId: delivery.areaId, deliveryLandmark: delivery.landmark.trim() }
         : { itemIds: lot.orderableItemIds, deliveryMethod: "hand_delivery" };
-      const r = await api<{ order: { id: string } }>("/orders", { body });
+      const offerIds = lot.lines.flatMap((l) => (l.available && l.offer ? [l.offer.id] : [])); // agent U : prix convenus affichés
+      const r = await api<{ order: { id: string } }>("/orders", { body: offerIds.length ? { ...body, offerIds } : body });
       router.push(`/orders/${r.order.id}/pay`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : t("ui.error_unexpected"));
@@ -90,6 +91,7 @@ function LotCard({ lot, lotKey, open, onOpen, splitNote }: { lot: CartLot; lotKe
             ) : null}
             <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
               <Link href={`/items/${l.itemId}`}>{l.title}</Link>
+              {l.offer && <span className="hint" style={{ display: "block" }}>{t("offers.cart_note", { price: formatMoney(l.offer.listPriceMinor, l.currency, locale) })}</span>}
               {!l.available && <span className="error" role="note" style={{ display: "block" }}>{t(`cart.reason_${REASONS.find((r) => r === l.reason) ?? "unavailable"}`)}</span>}
             </span>
             <span className="price tnum">{formatMoney(l.priceMinor, l.currency, locale)}</span>

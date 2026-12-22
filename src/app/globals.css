@@ -147,3 +147,15 @@ a.chip { text-decoration: none; }
 .topnav-end { margin-left: auto; display: flex; align-items: center; gap: var(--space-12); }
 .lang-switch { display: grid; gap: var(--space-4); }
 .lang-switch.compact select { min-height: var(--size-touch-min); width: auto; padding-inline: var(--space-8); }
+
+/* ---- agent U : offres de prix (bulle et formulaire) */
+.bubble.has-offer { background: var(--color-bg); color: var(--color-text); border: 1px solid var(--color-border); min-width: min(82%, 280px); }
+.offer { display: grid; gap: var(--space-8); }
+.offer-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-8); font-size: var(--text-sm-size); }
+.offer-status { font-weight: 700; padding: 0 var(--space-8); border-radius: var(--radius-pill); background: var(--color-surface); color: var(--color-text); }
+.offer[data-status="accepted"] .offer-status { background: var(--color-accent-subtle); }
+.offer-amount { font-size: var(--text-lg-size); }
+.offer-note { font-size: var(--text-sm-size); overflow-wrap: anywhere; }
+.offer-actions { display: flex; flex-wrap: wrap; gap: var(--space-8); }
+.offer-form { display: grid; gap: var(--space-12); padding: var(--space-12) var(--space-16); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+/* ---- fin agent U */

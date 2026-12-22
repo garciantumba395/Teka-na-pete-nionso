@@ -30,9 +30,10 @@ import misc_l from "./ns/misc_l";
 import misc_m from "./ns/misc_m";
 import misc_n from "./ns/misc_n";
 import misc_o from "./ns/misc_o";
+import offers from "./ns/offers";
 
 /** Tous les espaces de noms. Un nouvel espace s'ajoute ICI (une ligne d'import + une entrée). */
-export const NAMESPACES: Namespace[] = [common, shell, ui, auth, account, legal, catalog, sell, cart, orders, pay, wallet, courier, messages, notifications, notifytexts, disputes, reviews, reports, staff, errors, validation, prohibited, misc_k, misc_l, misc_m, misc_n, misc_o];
+export const NAMESPACES: Namespace[] = [common, shell, ui, auth, account, legal, catalog, sell, cart, orders, pay, wallet, courier, messages, notifications, notifytexts, disputes, reviews, reports, staff, errors, validation, prohibited, misc_k, misc_l, misc_m, misc_n, misc_o, offers];
 
 type Flat = Record<string, string>;
 const cache = new Map<string, Flat>();

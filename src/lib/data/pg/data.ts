@@ -4,6 +4,7 @@ import { APP_NAME } from "../../copy";
 import { asLocale } from "../../../i18n/config";
 import { COURIER_FEE_MODES, payoutFee, protectionFee, shippingFee, shippingZone, type CourierFeeMode, type ShippingZone } from "../../fees";
 import { coarsen } from "../../geo";
+import { assertExpectedOffers, assertPending, assertProposable, offerForm, offerView, usableOffers, type OfferFacts } from "../../offers";
 import { checkAttempt, codesEqual, deriveHandoverCode, hashCode } from "../../handover";
 import {
   assertBalanced, courierSettleEntries, holdEntries, payoutFailedEntries, payoutPaidEntries, payoutRequestEntries, refundEntries,
@@ -80,7 +81,7 @@ const photoUrl = (path: string) => (path.startsWith("db:") ? `/api/v1/photos/${p
 
 // ---- agent B : photos de preuve et de messagerie
 const chatMessageOf = (m: Row, viewerId: string): ChatMessage => ({
-  id: m.id, mine: m.sender_id === viewerId, kind: m.kind === "system" ? "system" : m.photo_id ? "image" : "text", body: m.body,
+  id: m.id, mine: m.sender_id === viewerId, kind: m.kind === "system" || m.kind === "offer" ? m.kind : m.photo_id ? "image" : "text", body: m.body,
   photoUrl: m.photo_id ? privatePhotoUrl(m.photo_id) : null, senderName: m.sender_name ?? null, flagged: m.flagged, createdAt: m.created_at.getTime(),
 });
 
@@ -133,13 +134,64 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
               (select storage_path from item_photos where item_id = i.id order by position limit 1) as path
        from cart_items ci join items i on i.id = ci.item_id join profiles p on p.id = i.seller_id
        where ci.user_id = $1`, [userId]);
+    const usable = usableOffers(await acceptedOffers(q, userId, r.rows.map((x) => x.item_id as string)), now()); // agent U
     const rows: CartRow[] = r.rows.map((x) => ({
-      itemId: x.item_id, title: x.title, photo: x.path ? photoUrl(x.path) : null, priceMinor: x.price_minor, currency: x.currency as Currency,
+      offer: usable.has(x.item_id) ? { id: usable.get(x.item_id)!.id, listPriceMinor: x.price_minor } : null,
+      itemId: x.item_id, title: x.title, photo: x.path ? photoUrl(x.path) : null, priceMinor: usable.get(x.item_id)?.amountMinor ?? x.price_minor, currency: x.currency as Currency,
       status: x.status, sellerId: x.seller_id, sellerName: x.seller_name, addedAt: x.added_at.getTime(),
     }));
     return buildCartView(rows, fees ?? (await getFees()));
   }
   // ---- fin agent J
+
+  // ---- agent U : offres de prix
+  const OFFER_SELECT = `select o.*, ord.status as order_status, i.status as item_status, i.price_minor as item_price, i.currency as item_currency, i.title as item_title,
+      cv.seller_id from offers o join items i on i.id = o.item_id join conversations cv on cv.id = o.conversation_id left join orders ord on ord.id = o.order_id`;
+  const offerFacts = (r: Row): OfferFacts => ({
+    id: r.id, conversationId: r.conversation_id, itemId: r.item_id, buyerId: r.buyer_id, amountMinor: Number(r.amount_minor), currency: r.currency, status: r.status,
+    expiresAt: r.expires_at.getTime(), createdAt: r.created_at.getTime(), orderId: r.order_id, orderStatus: r.order_status ?? null,
+    itemStatus: r.item_status, itemPriceMinor: Number(r.item_price), itemCurrency: r.item_currency,
+  });
+  /** Offres acceptées d'un acheteur sur ces articles. À la commande, à appeler APRÈS avoir verrouillé les articles : c'est ce verrou qui sérialise. */
+  async function acceptedOffers(q: Queryable, buyerId: string, itemIds: string[]): Promise<OfferFacts[]> {
+    if (!itemIds.length) return [];
+    return (await q.query(`${OFFER_SELECT} where o.buyer_id = $1 and o.item_id = any($2::uuid[]) and o.status = 'accepted'`, [buyerId, itemIds])).rows.map(offerFacts);
+  }
+  type OfferNotice = "offer_received" | "offer_accepted" | "offer_declined" | "offer_withdrawn";
+  /** Notification interne à l'autre partie, dans la transaction de l'événement ; aucun SMS. */
+  const notifyOffer = (c: Client, kind: OfferNotice, o: { id: string; conversationId: string; itemId: string }, itemTitle: string, userId: string) =>
+    notifyTx(c, { userId, kind, payload: { conversationId: o.conversationId, itemId: o.itemId, itemTitle }, eventKey: `${kind}:${o.id}` });
+  /**
+   * Réponse à une offre (accepter, refuser, retirer). Ordre des verrous : ARTICLE puis OFFRE, comme la commande (qui verrouille
+   * l'article) : pas d'interblocage, et deux réponses simultanées sont sérialisées (la seconde relit un état déjà tranché).
+   */
+  async function answerOffer(offerId: string, userId: string, role: "buyer" | "seller", to: "accepted" | "declined" | "withdrawn") {
+    if (!isUuid(offerId) || !isUuid(userId)) throw notFound("Offre");
+    const fees = await getFees(); // avant la transaction : ne jamais demander une 2e connexion du pool en tenant la première
+    await expireUnpaid(pool);
+    return withTx(pool, async (c) => {
+      const ref = (await c.query(
+        `select o.item_id from offers o join conversations cv on cv.id = o.conversation_id where o.id = $1 and ${role === "buyer" ? "cv.buyer_id" : "cv.seller_id"} = $2`, [offerId, userId])).rows[0];
+      if (!ref) throw notFound("Offre"); // un tiers, ou l'autre partie, n'a pas cette action
+      await c.query(`select id from items where id = $1 for update`, [ref.item_id]);
+      await c.query(`select id from offers where id = $1 for update`, [offerId]);
+      const row = (await c.query(`${OFFER_SELECT} where o.id = $1`, [offerId])).rows[0];
+      const o = offerFacts(row);
+      assertPending(o, now());
+      const other = role === "buyer" ? (row.seller_id as string) : o.buyerId;
+      if (to === "accepted") {
+        if (o.itemStatus !== "active") throw new AppError("ITEM_UNAVAILABLE", "Cet article n'est plus disponible.", 409);
+        const gone = (await c.query(`select deleted_at from profiles where id = $1`, [other])).rows[0]?.deleted_at;
+        if (gone) throw new AppError("MEMBER_DELETED", "Ce membre a supprimé son compte.", 409);
+        o.expiresAt = now() + fees.offers.acceptedTtlMs;
+      }
+      o.status = to;
+      await c.query(`update offers set status = $2, expires_at = $3, responded_at = $4 where id = $1`, [offerId, to, ts(o.expiresAt), ts(now())]);
+      await notifyOffer(c, `offer_${to}`, o, row.item_title, other);
+      return offerView(o, role, now(), fees);
+    });
+  }
+  // ---- fin agent U
   const prohibited = createProhibitedLoader(pool, now, opts.settingsTtlMs ?? 30_000); // agent E
   const queue: ProviderEvent[] = [];
 
@@ -263,7 +315,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
     const fees = await getFees();
     const [itemsR, payR, shipR, cpR] = await Promise.all([
       q.query(
-        `select i.id, i.title, i.price_minor, i.currency, (select storage_path from item_photos where item_id = i.id order by position limit 1) as path
+        `select i.id, i.title, oi.price_minor, oi.currency, (select storage_path from item_photos where item_id = i.id order by position limit 1) as path
          from order_items oi join items i on i.id = oi.item_id where oi.order_id = $1 order by i.id`, [order.id]),
       q.query(`select * from payments where order_id = $1 order by created_at desc limit 1`, [order.id]),
       q.query(`select * from shipments where order_id = $1`, [order.id]),
@@ -902,11 +954,15 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
           const rows = (await c.query(`select * from items where id = any($1::uuid[]) order by id for update`, [ids])).rows;
           if (rows.length !== ids.length) throw notFound("Article");
           // Toutes les règles du lot (même code que la couche factice), puis réservation de TOUS les articles dans cette transaction : tout ou rien.
+          // ---- agent U : le prix convenu remplace le prix affiché, pour cet acheteur et ces articles seulement (articles verrouillés ci-dessus)
+          const usable = usableOffers(await acceptedOffers(c, buyerId, ids), now());
+          const priceOf = (i: Row): number => usable.get(i.id)?.amountMinor ?? i.price_minor;
           const { currency, itemsMinor } = assertLotOrderable(
             buyerId,
-            rows.map((i) => ({ id: i.id, title: i.title, sellerId: i.seller_id, currency: i.currency as Currency, priceMinor: i.price_minor, status: i.status })),
+            rows.map((i) => ({ id: i.id, title: i.title, sellerId: i.seller_id, currency: i.currency as Currency, priceMinor: priceOf(i), status: i.status })),
             fees,
           );
+          assertExpectedOffers(input.offerIds, usable);
           const fee = protectionFee(itemsMinor, currency, fees);
           // ---- agent D : livraison par coursier (commune de l'acheteur + repère obligatoires, frais selon la grille)
           let shippingMinor = 0;
@@ -930,9 +986,10 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
               input.deliveryLandmark?.trim().slice(0, 200) || null, ts(now() + fees.orderPaymentTtlMs), ts(now()), shippingMinor],
           )).rows[0];
           for (const i of rows) {
-            await c.query(`insert into order_items (order_id, item_id, price_minor, currency) values ($1,$2,$3,$4)`, [o.id, i.id, i.price_minor, i.currency]);
+            await c.query(`insert into order_items (order_id, item_id, price_minor, currency) values ($1,$2,$3,$4)`, [o.id, i.id, priceOf(i), i.currency]);
             await c.query(`update items set status = 'reserved' where id = $1`, [i.id]);
           }
+          for (const x of usable.values()) await c.query(`update offers set order_id = $2 where id = $1`, [x.id, o.id]); // agent U : offre consommée
           await c.query(`delete from cart_items where user_id = $1 and item_id = any($2::uuid[])`, [buyerId, ids]); // ---- agent J : les articles commandés quittent le panier
           return orderOf({ ...o, item_ids: rows.map((i) => i.id as string) });
         });
@@ -1237,7 +1294,8 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
         `select c.id, c.item_id, c.last_message_at, c.buyer_id, c.seller_id, i.title,
            (select storage_path from item_photos where item_id = i.id order by position limit 1) as first_photo,
            p.id as p_id, p.display_name, p.bio, p.area_id as p_area, p.verification_level, p.rating_avg, p.rating_count, p.deleted_at,
-           (select case when kind = 'image' and body = '' then 'Photo' else body end from messages where conversation_id = c.id order by seq desc limit 1) as last_body,
+           (select case when kind = 'offer' then 'Offre de prix' when kind = 'image' and body = '' then 'Photo' else body end from messages where conversation_id = c.id order by seq desc limit 1) as last_body,
+           (select kind from messages where conversation_id = c.id order by seq desc limit 1) as last_kind,
            (select count(*)::int from messages where conversation_id = c.id and read_at is null and sender_id is distinct from $1) as unread
          from conversations c join items i on i.id = c.item_id
          join profiles p on p.id = case when c.buyer_id = $1 then c.seller_id else c.buyer_id end
@@ -1248,26 +1306,38 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
         counterpart: x.deleted_at
           ? DELETED_PROFILE(x.p_id)
           : profileOf({ id: x.p_id, display_name: x.display_name, bio: x.bio, area_id: x.p_area, verification_level: x.verification_level, rating_avg: x.rating_avg, rating_count: x.rating_count }),
-        lastMessage: x.last_body ? String(x.last_body).slice(0, 140) : null,
+        lastMessage: x.last_body ? String(x.last_body).slice(0, 140) : null, lastMessageKind: x.last_kind ?? null,
         lastMessageAt: x.last_message_at ? x.last_message_at.getTime() : null, unread: x.unread,
       }));
     },
 
     async getConversation(conversationId, viewerId) {
       if (!isUuid(conversationId) || !isUuid(viewerId)) throw notFound("Conversation");
-      const c = (await pool.query(`select id from conversations where id = $1 and (buyer_id = $2 or seller_id = $2)`, [conversationId, viewerId])).rows[0];
+      await expireUnpaid(pool); // agent U : une commande expirée rend l'offre utilisable
+      const c = (await pool.query(
+        `select c.id, c.buyer_id, i.status, i.price_minor, i.currency, p.deleted_at from conversations c join items i on i.id = c.item_id
+         join profiles p on p.id = case when c.buyer_id = $2 then c.seller_id else c.buyer_id end
+         where c.id = $1 and (c.buyer_id = $2 or c.seller_id = $2)`, [conversationId, viewerId])).rows[0];
       if (!c) throw notFound("Conversation");
       await pool.query(`update messages set read_at = $3 where conversation_id = $1 and read_at is null and sender_id is distinct from $2`, [conversationId, viewerId, ts(now())]);
-      await pool.query(`update notifications set read_at = $2 where user_id = $1 and group_key = $3 and read_at is null`, [viewerId, ts(now()), `conv:${conversationId}`]); // agent C : ouvrir la conversation lit sa notification
+      await pool.query(`update notifications set read_at = $2 where user_id = $1 and (group_key = $3 or (kind like 'offer\\_%' and payload->>'conversationId' = $4)) and read_at is null`, [viewerId, ts(now()), `conv:${conversationId}`, conversationId]); // agent C : ouvrir la conversation lit sa notification
       const summary = (await api.listConversations(viewerId)).find((s) => s.id === conversationId);
       if (!summary) throw notFound("Conversation");
       const msgs = await pool.query(
-        `select m.id, m.sender_id, m.kind, m.body, m.flagged, m.created_at, pp.id as photo_id, sp.display_name as sender_name
+        `select m.id, m.sender_id, m.kind, m.offer_id, m.body, m.flagged, m.created_at, pp.id as photo_id, sp.display_name as sender_name
          from messages m left join private_photos pp on pp.message_id = m.id left join profiles sp on sp.id = m.sender_id
          where m.conversation_id = $1 order by m.seq`, [conversationId]);
+      // ---- agent U : offres de la conversation, état calculé
+      const fees = await getFees();
+      const role = c.buyer_id === viewerId ? "buyer" : "seller";
+      const facts = (await pool.query(`${OFFER_SELECT} where o.conversation_id = $1`, [conversationId])).rows.map(offerFacts);
       return {
         ...summary,
-        messages: msgs.rows.map((m): ChatMessage => chatMessageOf(m, viewerId)),
+        messages: msgs.rows.map((m): ChatMessage => {
+          const o = m.offer_id ? facts.find((x) => x.id === m.offer_id) : undefined;
+          return { ...chatMessageOf(m, viewerId), offer: o ? offerView(o, role, now(), fees) : null };
+        }),
+        offerForm: offerForm({ role, itemStatus: c.status, priceMinor: c.price_minor, currency: c.currency, counterpartGone: !!c.deleted_at, current: facts }, now(), fees),
       };
     },
 
@@ -2066,6 +2136,53 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
       }
       return n;
     },
+
+    // ---- agent U : offres de prix
+    async proposeOffer(conversationId, buyerId, input) {
+      if (!isUuid(conversationId) || !isUuid(buyerId)) throw notFound("Conversation");
+      await expireUnpaid(pool);
+      const fees = await getFees();
+      try {
+        return await withTx(pool, async (c) => {
+          const cv = (await c.query(
+            `select cv.item_id, cv.buyer_id, cv.seller_id, s.deleted_at, b.display_name as buyer_name from conversations cv
+             join profiles s on s.id = cv.seller_id join profiles b on b.id = cv.buyer_id
+             where cv.id = $1 and (cv.buyer_id = $2 or cv.seller_id = $2)`, [conversationId, buyerId])).rows[0];
+          if (!cv) throw notFound("Conversation");
+          if (cv.seller_id === buyerId) throw new AppError("OWN_ITEM", "C'est ton annonce : tu ne peux pas te faire une offre.", 409);
+          if (cv.deleted_at) throw new AppError("MEMBER_DELETED", "Ce membre a supprimé son compte.", 409);
+          // Verrou de l'article : l'offre est jugée sur un prix et un statut stables, et deux envois simultanés se suivent.
+          const it = (await c.query(`select id, title, status, price_minor, currency from items where id = $1 for update`, [cv.item_id])).rows[0];
+          const current = (await c.query(`${OFFER_SELECT} where o.conversation_id = $1`, [conversationId])).rows.map(offerFacts);
+          assertProposable({ status: it.status, priceMinor: it.price_minor, currency: it.currency }, current, input, now(), fees);
+          const t = now();
+          await c.query(`update offers set status = 'expired' where conversation_id = $1 and status = 'pending'`, [conversationId]); // échue ou caduque : elle laisse la place
+          const row = (await c.query(
+            `insert into offers (conversation_id, item_id, buyer_id, amount_minor, currency, status, expires_at, created_at) values ($1,$2,$3,$4,$5,'pending',$6,$7) returning *`,
+            [conversationId, cv.item_id, buyerId, input.amountMinor, it.currency, ts(t + fees.offers.pendingTtlMs), ts(t)])).rows[0];
+          const m = (await c.query(
+            `insert into messages (conversation_id, sender_id, kind, body, offer_id, created_at) values ($1,$2,'offer','',$3,$4) returning *`, [conversationId, buyerId, row.id, ts(t)])).rows[0];
+          await c.query(`update conversations set last_message_at = $2 where id = $1`, [conversationId, ts(t)]);
+          const o = offerFacts({ ...row, order_status: null, item_status: it.status, item_price: it.price_minor, item_currency: it.currency });
+          await notifyOffer(c, "offer_received", o, it.title, cv.seller_id);
+          return { ...chatMessageOf({ ...m, sender_name: cv.buyer_name }, buyerId), offer: offerView(o, "buyer", t, fees) };
+        });
+      } catch (e) {
+        // Filet de sécurité : l'index offers_one_pending_per_conversation tranche si le verrou était contourné.
+        if (pgCode(e) === "23505") throw new AppError("OFFER_PENDING", "Tu as déjà une offre en attente. Retire-la pour en faire une autre.", 409);
+        throw e;
+      }
+    },
+    acceptOffer: (offerId, sellerId) => answerOffer(offerId, sellerId, "seller", "accepted"),
+    declineOffer: (offerId, sellerId) => answerOffer(offerId, sellerId, "seller", "declined"),
+    withdrawOffer: (offerId, buyerId) => answerOffer(offerId, buyerId, "buyer", "withdrawn"),
+    async getUsableOffer(itemId, buyerId) {
+      if (!isUuid(itemId) || !isUuid(buyerId)) return null;
+      await expireUnpaid(pool);
+      const o = usableOffers(await acceptedOffers(pool, buyerId, [itemId]), now()).get(itemId);
+      return o && o.itemStatus === "active" ? offerView(o, "buyer", now(), await getFees()) : null;
+    },
+    // ---- fin agent U
   };
 
   async function refundAtProvider(r: { providerRef: string; amountMinor: number }) {

@@ -37,6 +37,12 @@ export const NOTIFICATION_KINDS = [
   "dispute_evidence",
   "listing_hidden",
   // ---- fin agent F
+  // ---- agent U : offres de prix (interne seulement, jamais de SMS)
+  "offer_received",
+  "offer_accepted",
+  "offer_declined",
+  "offer_withdrawn",
+  // ---- fin agent U
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -195,6 +201,12 @@ export function describeNotification(n: Pick<NotificationItem, "kind" | "payload
     case "dispute_evidence": return plain("dispute_evidence", dispute);
     case "listing_hidden": return plain("listing_hidden", p.itemId ? `/items/${p.itemId}` : null);
     // ---- fin agent F
+    // ---- agent U : offres de prix. Pas de montant dans le texte ; le lien mène à la conversation.
+    case "offer_received":
+    case "offer_accepted":
+    case "offer_declined":
+    case "offer_withdrawn": return plain(n.kind, p.conversationId ? `/inbox/${p.conversationId}` : "/inbox");
+    // ---- fin agent U
     case "report_handled": return plain("report_handled", null);
     case "suspension":
       return {

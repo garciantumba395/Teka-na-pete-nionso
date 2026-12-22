@@ -14,8 +14,9 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: t("messages.conversation") };
 }
 
-export default async function ConversationPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ConversationPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ offer?: string | string[] }> }) {
   const { id } = await params;
+  const offerOpen = (await searchParams).offer === "1"; // agent U : lien « Proposer un prix » de la fiche annonce
   const me = await currentUser();
   if (!me) redirect(`/signin?next=${encodeURIComponent(`/inbox/${id}`)}`);
   if (!parseIdOrNull(id)) notFound();
@@ -41,7 +42,7 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
             </span>
           </span>
         </Link>
-        <ChatThread conversationId={conv.id} initial={conv.messages} canWrite={!gone} />
+        <ChatThread conversationId={conv.id} initial={conv.messages} canWrite={!gone} initialOfferForm={conv.offerForm} offerOpen={offerOpen} />
       </div>
     </div>
   );

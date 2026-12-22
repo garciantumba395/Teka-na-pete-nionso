@@ -36,6 +36,12 @@ export function feesFromSettings(rows: { key: string; value: unknown }[]): FeeCo
     },
     courierStaleMs: num("courier_stale_days", FEES.courierStaleMs / 86_400_000) * 86_400_000,
     courierFeeMode: m.get("courier_fee_mode") === "platform" ? "platform" : m.get("courier_fee_mode") === "seller" ? "seller" : FEES.courierFeeMode,
+    // ---- agent U : offres de prix. Un plancher au-delà de 100 % n'a pas de sens : valeur par défaut.
+    offers: {
+      minPctBps: num("offer_min_pct_bps", FEES.offers.minPctBps) <= 10_000 ? num("offer_min_pct_bps", FEES.offers.minPctBps) : FEES.offers.minPctBps,
+      pendingTtlMs: num("offer_pending_hours", FEES.offers.pendingTtlMs / 3_600_000) * 3_600_000,
+      acceptedTtlMs: num("offer_accepted_hours", FEES.offers.acceptedTtlMs / 3_600_000) * 3_600_000,
+    },
   };
 }
 
