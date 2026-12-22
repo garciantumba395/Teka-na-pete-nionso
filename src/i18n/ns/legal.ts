@@ -31,11 +31,21 @@ export default defineNamespace({
     prohibited_hint: "Not sure about an item? It's best not to publish it. You can also report a listing that breaks these rules from its page. This list changes over time: it isn't exhaustive.",
     prohibited_back: "Back to the sell form",
   },
-  ln: {},
+  ln: {
+    back_home: "Zonga na accueil",
+    prohibited_title: "Biloko oyo ekoki kotekama te",
+    prohibited_list_aria: "Biloko epekisami",
+  },
   sw: {
     terms_title: "Masharti na faragha",
+    soon_title: "Inakuja hivi karibuni",
     back_home: "Rudi mwanzo",
+    terms_note: "Ushauri wa mwanasheria wa hapa nchini unahitajika kabla ya uzinduzi kwa umma.",
     prohibited_title: "Vitu ambavyo haviwezi kuuzwa",
-    prohibited_list_aria: "Vitu vilivyopigwa marufuku",
+    prohibited_description: "Orodha ya bidhaa zilizopigwa marufuku kuuzwa kwenye jukwaa.",
+    prohibited_intro: "Ili kuwalinda wanunuzi na wauzaji, baadhi ya bidhaa haziwezi kuchapishwa. Tangazo linalotaja mojawapo kwenye kichwa, maelezo au chapa hukataliwa na kubaki rasimu: hakuna kinachochapishwa.",
+    prohibited_list_aria: "Bidhaa zilizopigwa marufuku",
+    prohibited_hint: "Una shaka kuhusu bidhaa fulani? Ni bora usiichapishe. Unaweza pia kuripoti tangazo lisilofuata kanuni hizi kutoka kwenye ukurasa wake. Orodha hii hubadilika: haijataja kila kitu.",
+    prohibited_back: "Rudi kwenye fomu ya kuuza",
   },
 });

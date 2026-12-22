@@ -45,9 +45,17 @@ export default defineNamespace({
     act_suspend: "Suspend the member for 7 days",
   },
   ln: {
+    meta_title: "Signaler",
+    appbar: "Signaler",
+    reason_prohibited: "Eloko epekisami",
     reason_other: "Ntina mosusu",
     choose_reason: "Pona ntina.",
+    why: "Mpo na nini ozali kosignaler « {label} »?",
     pick_reason: "Pona ntina",
+    details: "Makambo mosusu (soki olingi)",
+    submit: "Tinda signalement",
+    done_title: "Matondi, tozwi signalement na yo.",
+    done_body: "Ekipe na biso ekotala yango. Ozali na eloko mosusu ya kosala te.",
   },
   sw: {
     meta_title: "Ripoti",

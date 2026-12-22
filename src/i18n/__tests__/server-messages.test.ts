@@ -204,10 +204,11 @@ describe("translateServerMessage", () => {
     expect(translateServerMessage("Code incorrect. Il te reste 1 essai.", "en")).toBe("Incorrect code. You have 1 attempt left.");
     expect(translateServerMessage("Code incorrect. Il te reste 2 essais.", "en")).toBe("Incorrect code. You have 2 attempts left.");
   });
-  it("renvoie le texte inchangé s'il est inconnu, et le français quand ln/sw n'ont pas la clé (argent, sécurité)", () => {
+  it("renvoie le texte inchangé s'il est inconnu, et le français quand ln n'a pas la clé (argent, sécurité)", () => {
     expect(translateServerMessage("Un message que personne n'a prévu.", "en")).toBe("Un message que personne n'a prévu.");
     expect(translateServerMessage("", "en")).toBe("");
-    expect(translateServerMessage("Ton solde disponible est insuffisant (frais de retrait inclus).", "sw")).toBe("Ton solde disponible est insuffisant (frais de retrait inclus).");
+    expect(translateServerMessage("Ton solde disponible est insuffisant (frais de retrait inclus).", "ln")).toBe("Ton solde disponible est insuffisant (frais de retrait inclus).");
+    expect(translateServerMessage("Ton solde disponible est insuffisant (frais de retrait inclus).", "sw")).toBe("Salio lako halitoshi (pamoja na ada ya kutoa pesa).");
     expect(translateServerMessage("Ton solde disponible est insuffisant (frais de retrait inclus).", "en")).toBe("Your available balance is too low (withdrawal fee included).");
     expect(translateServerMessage("Ton compte est suspendu suite à un signalement. Contacte l'assistance.", "ln")).toContain("suspendu");
   });
