@@ -2,7 +2,7 @@ import { defineNamespace } from "../define";
 
 // Espace de noms « notifytexts » : titres et détails des notifications, et SMS critiques (préfixe sms_). Serveur seulement.
 // Les SMS partent dans la langue du destinataire ; {app} = nom de l'application. Ni montant, ni code de remise, ni nom dans un SMS.
-// ln : SMS et sujets d'argent laissés absents (repli sur le français). sw : seulement les textes dont le sens est sûr.
+// ln : SMS et sujets d'argent absents (repli sur le français). sw : complet, à relire par un locuteur natif avant tout envoi réel.
 export default defineNamespace({
   name: "notifytexts",
   client: false,

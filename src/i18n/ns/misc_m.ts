@@ -1,7 +1,7 @@
 import { defineNamespace } from "../define";
 
 // Espace de noms « misc_m » : textes des pages SERVEUR de la zone M (commande, paiement, portefeuille, écrans à venir).
-// Reste côté serveur (client: false). ln et sw : bêta ; tout ce qui touche l'argent, le code de remise et le remboursement est absent.
+// Reste côté serveur (client: false). ln et sw : bêta, à relire ; ln : argent, code de remise et remboursement absents (repli sur le français).
 export default defineNamespace({
   name: "misc_m",
   client: false,

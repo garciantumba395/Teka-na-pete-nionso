@@ -70,7 +70,7 @@ test.describe("I18N-K Connexion, compte, pages juridiques, erreurs, hors ligne",
     await setLang(a.page, "sw");
     await open(a.page, "/me");
     await expect(a.page.getByRole("heading", { level: 1, name: "Wasifu wangu" })).toBeVisible();
-    await expect(a.page.getByRole("heading", { name: "Maagizo yangu" })).toBeVisible();
+    await expect(a.page.getByRole("heading", { name: "Oda zangu" })).toBeVisible();
     await expect(a.page.getByRole("button", { name: "Toka" })).toBeVisible();
   });
 

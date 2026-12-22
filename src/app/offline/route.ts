@@ -38,7 +38,7 @@ const TEXTS = [
   {
     lang: "sw",
     title: "Hakuna muunganisho",
-    body: "Kwa sasa uko nje ya mtandao. Angalia mtandao au kifurushi chako, kisha ujaribu tena. Matangazo na maagizo yako hayajapotea: yamehifadhiwa kwenye seva zetu.",
+    body: "Kwa sasa uko nje ya mtandao. Angalia mtandao au kifurushi chako, kisha ujaribu tena. Matangazo na oda zako hayajapotea: yamehifadhiwa kwenye seva zetu.",
     retry: "Jaribu tena",
     still: "Bado uko nje ya mtandao.",
     trying: "Inajaribu tena…",

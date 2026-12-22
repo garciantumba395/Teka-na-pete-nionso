@@ -1,7 +1,7 @@
 import { defineNamespace } from "../define";
 
 // Espace de noms « pay » : formulaire de paiement par mobile money (composant client).
-// ln et sw : bêta ; texte lié à l'argent laissé absent (repli sur le français).
+// ln et sw : bêta, à relire par des locuteurs natifs. ln : argent, code de remise et litiges absents (repli sur le français).
 export default defineNamespace({
   name: "pay",
   client: true,

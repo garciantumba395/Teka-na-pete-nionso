@@ -188,7 +188,7 @@ export default defineNamespace({
     preferences_link: "Mapendeleo yangu (chapa na saizi)",
     support: "Msaada",
     public_profile: "Wasifu wangu wa umma",
-    orders_title: "Maagizo yangu",
+    orders_title: "Oda zangu",
     orders_empty_title: "Hakuna oda",
     orders_empty_body: "Manunuzi na mauzo yako yataonekana hapa.",
     browse_listings: "Angalia matangazo",

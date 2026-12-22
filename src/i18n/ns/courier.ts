@@ -1,7 +1,7 @@
 import { defineNamespace } from "../define";
 
 // Espace de noms « courier » : livraison par coursier (composants client, libellés de colis, réglage des frais).
-// ln et sw : bêta ; ce qui touche l'argent ou un litige reste absent (repli sur le français).
+// ln et sw : bêta, à relire par des locuteurs natifs. ln : argent, code de remise et litiges absents (repli sur le français).
 export default defineNamespace({
   name: "courier",
   client: true,

@@ -2,7 +2,7 @@ import { defineNamespace } from "../define";
 
 // Espace de noms « orders » : libellés de statut et textes des composants client de la commande
 // (code de remise, annulation, erreurs). Les textes de la page serveur sont dans « misc_m ».
-// ln et sw : bêta ; tout ce qui touche l'argent, le code de remise et le remboursement reste absent (repli sur le français).
+// ln et sw : bêta, à relire par des locuteurs natifs. ln : argent, code de remise et litiges absents (repli sur le français).
 export default defineNamespace({
   name: "orders",
   client: true,

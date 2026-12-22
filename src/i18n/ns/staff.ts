@@ -1,7 +1,7 @@
 import { defineNamespace } from "../define";
 
 // Espace de noms « staff » : écrans de l'assistance (rendus côté serveur seulement). Clé complète « staff.<clé> ».
-// Écrans réservés à l'équipe : ln et sw laissés absents (repli sur le français) sauf quelques mots sûrs.
+// ln et sw : bêta, à relire. ln : seulement les mots sûrs (repli sur le français).
 export default defineNamespace({
   name: "staff",
   client: false,

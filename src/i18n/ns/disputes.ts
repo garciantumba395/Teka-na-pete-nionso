@@ -1,7 +1,7 @@
 import { defineNamespace } from "../define";
 
 // Espace de noms « disputes » : litiges (ouverture, échanges, preuves, décision de l'assistance). Clé complète « disputes.<clé> ».
-// Sujets d'argent : ln et sw laissés absents quand le sens n'est pas sûr (repli sur le français).
+// ln : sujets d'argent absents (repli sur le français). ln et sw : bêta, à relire.
 export default defineNamespace({
   name: "disputes",
   client: true,

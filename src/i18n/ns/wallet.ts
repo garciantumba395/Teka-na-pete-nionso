@@ -1,7 +1,7 @@
 import { defineNamespace } from "../define";
 
 // Espace de noms « wallet » : formulaire de retrait (composant client) et statuts des retraits.
-// ln et sw : bêta ; texte lié à l'argent laissé absent (repli sur le français).
+// ln et sw : bêta, à relire par des locuteurs natifs. ln : argent, code de remise et litiges absents (repli sur le français).
 export default defineNamespace({
   name: "wallet",
   client: true,

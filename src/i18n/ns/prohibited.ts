@@ -1,7 +1,7 @@
 import { defineNamespace } from "../define";
 
 // Espace « prohibited » : libellé et message de chaque règle d'articles interdits, par identifiant de règle (rule_<id>_label / rule_<id>_message).
-// Les mots-clés ne sont JAMAIS dans ce fichier. Messages juridiques : ln/sw laissés absents en attendant une relecture par un juriste et un locuteur natif.
+// Les mots-clés ne sont JAMAIS dans ce fichier. Messages juridiques : à relire par un juriste et un locuteur natif avant le lancement ; ln presque absent (repli sur le français).
 export default defineNamespace({
   name: "prohibited",
   client: false,

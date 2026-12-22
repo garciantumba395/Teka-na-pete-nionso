@@ -207,6 +207,7 @@ test.describe("I18N-N Messagerie, notifications, litiges, avis, signalements, as
     await expect(buyer.page.getByText("Thanks for your review")).toBeVisible();
     await expect(buyer.page.getByText(/It appears on .+'s profile\./)).toBeVisible();
     await expect(buyer.page.getByRole("link", { name: "Back to the order" })).toBeVisible();
+    await expect(buyer.page).toHaveTitle(/\S/); // la page se rafraîchit après l'envoi : son titre doit revenir avant l'analyse
     expect(serious(await scan(buyer.page))).toEqual([]);
 
     // le vendeur reçoit la notification d'avis, décrite en anglais avec la note
