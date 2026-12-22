@@ -56,7 +56,7 @@ suite("PostgreSQL : livraison par coursier", () => {
     const { buyer, order } = await receivedOrder("0838100003");
     env.advance(FEES.claimWindowMs - 1000); // fenêtre encore ouverte pour le litige
     const [d] = await Promise.allSettled([
-      data.openDispute(order.id, buyer.id, { reason: "damaged", description: "Le colis est arrivé écrasé." }),
+      data.openDispute(order.id, buyer.id, { reason: "damaged", description: "Le colis est arrivé écrasé.", photo: "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ" }),
       data.releaseDeliveredOrders(),
     ]);
     expect(d.status).toBe("fulfilled");

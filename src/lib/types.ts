@@ -60,6 +60,8 @@ export interface User {
   lang?: "fr" | "en" | "ln" | "sw" | null;
   /** Fin de la suspension en cours (sanction de modération), sinon null. */
   suspendedUntil?: number | null;
+  /** Compte bloqué définitivement par l'assistance : plus aucune session possible (agent V). */
+  banned?: boolean;
 }
 
 export interface PublicProfile {
@@ -142,7 +144,51 @@ export interface ItemDetail extends ItemCard {
   categoryNames?: Category["names"];
   seller: PublicProfile;
   sellerId: string;
+  categoryId: string;
+  areaId: string | null;
+  /** Annonce masquée ou retirée par la modération : renseigné pour SON VENDEUR seulement, absent sinon (agent V). */
+  moderation?: ItemModeration | null;
 }
+
+// ---- agent V : annonce masquée, délai de correction
+/** Ce que le vendeur voit d'une décision de modération : le motif général, jamais l'auteur ni le texte du signalement. */
+export interface ItemModeration {
+  reason: ReportReason;
+  /** Fin du délai de correction (null : retirée, ou masquée avant l'existence du délai). */
+  fixUntil: number | null;
+  /** Date du renvoi en vérification, null si l'annonce n'a pas été renvoyée. */
+  reviewRequestedAt: number | null;
+  /** Vrai si le vendeur peut encore modifier et renvoyer l'annonce. */
+  canFix: boolean;
+}
+
+/** Annonce corrigée par son vendeur, en attente d'une décision de l'assistance. */
+export interface HiddenItemReview {
+  id: string;
+  title: string;
+  description: string;
+  brand: string | null;
+  sizeLabel: string | null;
+  priceMinor: number;
+  currency: Currency;
+  photos: string[];
+  sellerName: string;
+  reason: ReportReason;
+  reviewRequestedAt: number;
+}
+export type HiddenItemDecision = "restore" | "remove";
+
+/** Membre bloqué définitivement. Le solde lui reste dû : l'assistance le voit ici pour le traiter. */
+export interface BannedMember {
+  userId: string;
+  displayName: string;
+  reason: ReportReason;
+  bannedAt: number;
+  balances: { currency: Currency; availableMinor: number; pendingMinor: number }[];
+  /** Commandes encore en litige (argent bloqué, à trancher). */
+  openDisputes: number;
+}
+// ---- fin agent V
 
 export interface ItemQuery {
   q?: string;
@@ -469,7 +515,7 @@ export interface Review {
 export type ReportTarget = "item" | "user";
 export type ReportReason = "prohibited" | "counterfeit" | "scam" | "offensive" | "harassment" | "other";
 export type ReportStatus = "open" | "actioned" | "dismissed";
-export type ReportAction = "dismiss" | "hide_item" | "suspend_user";
+export type ReportAction = "dismiss" | "hide_item" | "suspend_user" | "ban_user";
 
 export interface ReportView {
   id: string;

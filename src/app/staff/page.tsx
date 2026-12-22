@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { HiddenItemActions } from "@/components/client/ModerationForms";
 import { ReportActions } from "@/components/client/ReportForm";
 import { AppBar, EmptyState } from "@/components/ui";
 import { getT } from "@/i18n/server";
@@ -21,7 +22,7 @@ export default async function StaffPage() {
   const { t, locale } = await getT(me.lang);
   const data = getData();
   const canDispute = ["support", "admin"].includes(me.role ?? "member");
-  const [reports, disputes] = await Promise.all([data.listReports(me.id), canDispute ? data.listOpenDisputes(me.id) : Promise.resolve([])]);
+  const [reports, disputes, reviews] = await Promise.all([data.listReports(me.id), canDispute ? data.listOpenDisputes(me.id) : Promise.resolve([]), canDispute ? data.listHiddenItemReviews(me.id) : Promise.resolve([])]);
   return (
     <div className="narrow-wide" style={{ maxWidth: "var(--layout-content-max)", margin: "0 auto" }}>
       <AppBar title={t("staff.title")} back="/me" />
@@ -55,12 +56,40 @@ export default async function StaffPage() {
                   <strong style={{ overflowWrap: "anywhere" }}>{t("staff.target_line", { kind: r.targetType === "item" ? t("staff.kind_item") : t("staff.kind_user"), label: r.targetLabel })}</strong>
                   <span className="hint">{t("staff.reported_by", { reason: reportReasonLabel(t, r.reason), name: r.reporterName })}</span>
                   {r.details && <p style={{ margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{r.details}</p>}
-                  <ReportActions reportId={r.id} canHide={r.targetType === "item"} />
+                  <ReportActions reportId={r.id} canHide={r.targetType === "item"} canBan={canDispute} />
                 </li>
               ))}
             </ul>
           )}
         </section>
+        {/* ---- agent V : annonces corrigées par leur vendeur, membres bloqués */}
+        {canDispute && (
+          <section className="stack" aria-labelledby="reviews">
+            <h2 id="reviews" className="h2">{t("staff.reviews_title", { n: reviews.length })}</h2>
+            {reviews.length === 0 ? <EmptyState icon="check" title={t("staff.no_reviews")} /> : (
+              <ul className="mod-list">
+                {reviews.map((r) => (
+                  <li key={r.id} className="stack mod-card">
+                    <strong style={{ overflowWrap: "anywhere" }}>{r.title}</strong>
+                    <span className="price tnum">{formatMoney(r.priceMinor, r.currency, locale)}</span>
+                    <span className="hint">{t("staff.review_line", { reason: reportReasonLabel(t, r.reason), name: r.sellerName })}</span>
+                    {r.brand && <span className="hint">{t("staff.review_brand", { brand: r.brand })}</span>}
+                    {r.description && <p style={{ margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{r.description}</p>}
+                    <ul className="mod-photos">
+                      {r.photos.map((src, i) => (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <li key={i}><img src={src} alt={t("staff.review_photo_alt", { n: i + 1, title: r.title })} width={300} height={400} loading="lazy" decoding="async" /></li>
+                      ))}
+                    </ul>
+                    <HiddenItemActions itemId={r.id} title={r.title} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+        {canDispute && <p><Link href="/staff/banned">{t("staff.banned_link")}</Link></p>}
+        {/* ---- fin agent V */}
         {canDispute && <p><Link href="/staff/courier-fees">{t("staff.courier_fees_link")}</Link></p>}
         <p><Link href="/staff/rules">{t("staff.rules_link")}</Link></p>
       </div>

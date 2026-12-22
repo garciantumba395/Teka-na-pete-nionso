@@ -21,6 +21,8 @@ export interface FeeConfig {
   courierFeeMode: CourierFeeMode;
   /** agent U : offres de prix. Plancher en points de base du prix affiché, délai de réponse du vendeur, délai pour commander une fois l'offre acceptée. */
   offers: { minPctBps: number; pendingTtlMs: number; acceptedTtlMs: number };
+  /** Annonce masquée par la modération : délai laissé au vendeur pour la corriger et la renvoyer en vérification. */
+  hiddenFixMs: number;
 }
 
 export type CourierFeeMode = "seller" | "platform";
@@ -50,6 +52,7 @@ export const FEES: FeeConfig = {
   courierStaleMs: 10 * 86_400_000, // PLACEHOLDER : 10 jours
   courierFeeMode: "seller", // DÉCISION PAR DÉFAUT, modifiable par le propriétaire du produit (settings.courier_fee_mode)
   offers: { minPctBps: 5000, pendingTtlMs: 24 * 3_600_000, acceptedTtlMs: 24 * 3_600_000 }, // PLACEHOLDERS : 50 %, 24 h, 24 h
+  hiddenFixMs: 24 * 3_600_000, // PLACEHOLDER : 24 heures (settings.hidden_fix_hours)
 };
 
 /** Zone de tarification : même commune, même ville (même parent), ou autre ville. Origine ou destination inconnue : « même ville ». */

@@ -24,7 +24,7 @@ import {
 } from "../../notifications";
 import { ConsoleSmsProvider, type SmsProvider } from "../../sms/provider";
 import {
-  AppError, amountMatches, type Area, type Category, type ChatMessage, type Condition, type ConversationSummary, type DisputeNote, type DisputeOutcome, type DisputeSummary, type CourierDue, type DisputeView, type ReportAction, type ReportView, type Review, type UserRole, type Currency, type Item, type ItemCard, type ItemDetail, type LedgerEntry, type Order, type OrderAction, type OrderView, type CancelRequestStatus, type Payment, type PaymentMethod, type DisputeEvidence,
+  AppError, amountMatches, type Area, type Category, type ChatMessage, type Condition, type ConversationSummary, type DisputeNote, type DisputeOutcome, type DisputeSummary, type CourierDue, type DisputeView, type ReportAction, type ReportView, type Review, type UserRole, type Currency, type Item, type ItemCard, type ItemDetail, type LedgerEntry, type Order, type OrderAction, type OrderView, type CancelRequestStatus, type Payment, type PaymentMethod, type DisputeEvidence, type BannedMember, type HiddenItemReview, type ReportReason,
   type PaymentStatus, type Payout, type PayoutStatus, type ProviderEvent, type PublicProfile, type User, type Wallet,
   type ShipmentEventKind, type ShipmentView, type ShippingQuote,
 } from "../../types";
@@ -63,6 +63,12 @@ export interface PgData extends DataLayer {
 type Row = Record<string, any>;
 
 const LOST_DEFAULT_TEXT = "Colis signalé perdu : il n'est pas arrivé à destination.";
+/** agent V : description des litiges ouverts par l'assistance quand un des deux membres est bloqué. */
+const BAN_DISPUTE_TEXT = "Litige ouvert par l'assistance : le compte de l'un des deux membres est bloqué. L'argent reste protégé en attendant la décision.";
+const accountBanned = () => new AppError("ACCOUNT_BANNED", "Ton compte est bloqué définitivement. S'il reste de l'argent sur ton solde, il te reste dû : contacte l'assistance.", 403);
+const REPORT_REASONS: ReportReason[] = ["prohibited", "counterfeit", "scam", "offensive", "harassment", "other"];
+/** Motif général stocké avec une décision de modération ; un texte ancien ou inconnu s'affiche « autre raison ». */
+const reasonOf = (v: unknown): ReportReason => (REPORT_REASONS.includes(v as ReportReason) ? (v as ReportReason) : "other");
 const METHODS: PaymentMethod[] = ["mpesa", "orange_money", "airtel_money", "africell_money"];
 const ONE_DAY = 86_400_000;
 const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
@@ -89,6 +95,7 @@ const userOf = (r: Row): User => ({
   id: r.id, phone: r.phone ?? "", displayName: r.display_name, bio: r.bio ?? "", areaId: r.area_id,
   verificationLevel: r.verification_level, ratingAvg: r.rating_avg ?? null, ratingCount: r.rating_count, createdAt: r.created_at.getTime(),
   lang: asLocale(r.preferred_lang), role: (r.role ?? "member") as UserRole, suspendedUntil: r.suspended_until ? r.suspended_until.getTime() : null,
+  banned: r.status === "banned",
 });
 const profileOf = (r: Row): PublicProfile => ({
   id: r.id, displayName: r.display_name, bio: r.bio ?? "", areaId: r.area_id,
@@ -461,7 +468,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
        where e.dispute_id = $1 and e.storage_path like 'pp:%' order by e.seq`, [disputeId]);
     return {
       id: x.id, orderId: x.order_id, status: x.status, reason: x.reason, description: x.description,
-      openedByName: x.opener_name, openedByMe: x.opened_by === viewerId, openedAt: x.opened_at.getTime(), resolvedAt: x.resolved_at ? x.resolved_at.getTime() : null,
+      openedByName: x.opened_by === x.buyer_id || x.opened_by === x.seller_id ? x.opener_name : "Assistance", openedByMe: x.opened_by === viewerId, openedAt: x.opened_at.getTime(), resolvedAt: x.resolved_at ? x.resolved_at.getTime() : null,
       notes: notes.rows.map((n): DisputeNote => {
         const isStaff = ["support", "admin"].includes(n.role);
         return { id: n.id, authorName: isStaff ? "Assistance" : n.display_name, mine: n.author_id === viewerId, staff: isStaff, note: n.note, createdAt: n.created_at.getTime() };
@@ -474,6 +481,78 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
       viewerRole: staff && !party ? "staff" : viewerId === x.buyer_id ? "buyer" : "seller",
     };
   }
+
+  // ---- agent V : modération
+  /** Verrou partagé sur le profil : faux si le membre est bloqué. Un blocage en cours est attendu, un blocage ultérieur attend cette transaction. */
+  async function notBannedLock(c: Client, userId: string): Promise<boolean> {
+    if (!isUuid(userId)) return true; // identifiant invalide : l'appelant répond « introuvable »
+    return (await c.query(`select status from profiles where id = $1 for share`, [userId])).rows[0]?.status !== "banned";
+  }
+  async function assertNotBanned(c: Client, userId: string): Promise<void> {
+    if (!(await notBannedLock(c, userId))) throw accountBanned();
+  }
+
+  /** Photo de preuve d'un litige (dispute_evidence + private_photos), dans la transaction de l'appelant. Retourne l'identifiant de la preuve. */
+  async function insertEvidencePhoto(c: Client, disputeId: string, authorId: string, photo: { mime: string; bytes: Buffer }, note: string | null): Promise<string> {
+    const at = ts(now());
+    const photoId = randomUUID();
+    const e = (await c.query(
+      `insert into dispute_evidence (dispute_id, author_id, storage_path, note, created_at) values ($1,$2,$3,$4,$5) returning id`,
+      [disputeId, authorId, `pp:${photoId}`, note, at])).rows[0];
+    await c.query(
+      `insert into private_photos (id, owner_id, mime, size, content, evidence_id, created_at) values ($1,$2,$3,$4,$5,$6,$7)`,
+      [photoId, authorId, photo.mime, photo.bytes.length, photo.bytes, e.id, at]);
+    return e.id as string;
+  }
+
+  /**
+   * Blocage permanent (règles d'argent : voir DataLayer.listBannedMembers). Retourne les remboursements à demander au fournisseur APRÈS la transaction.
+   * Ordre des verrous : profil, annonces, commandes. `for no key update` : compatible avec les clés étrangères des commandes en
+   * cours de création. Les annonces sont retirées une première fois (bloque les nouvelles commandes), puis une seconde fois une
+   * fois TOUTES les commandes ouvertes verrouillées : une annulation validée entre-temps a pu remettre un article en vente.
+   */
+  async function banMemberTx(c: Client, staffId: string, userId: string, reason: string, jobs: SmsJob[]): Promise<{ providerRef: string; amountMinor: number }[]> {
+    const u = (await c.query(`select role, status from profiles where id = $1 and deleted_at is null for no key update`, [userId])).rows[0];
+    if (!u) throw notFound("Membre");
+    if (u.role !== "member") throw new AppError("TEAM_MEMBER", "Un membre de l'équipe ne peut pas être bloqué.", 409);
+    if (u.status === "banned") return [];
+    const at = ts(now());
+    await c.query(`update profiles set status = 'banned' where id = $1`, [userId]);
+    await c.query(`insert into sanctions (user_id, kind, reason, starts_at, created_by) values ($1,'ban',$2,$3,$4)`, [userId, reason, at, staffId]);
+    await c.query(`insert into audit_log (actor_id, action, target_type, target_id, meta, created_at) values ($1,'user_banned','user',$2,$3,$4)`, [staffId, userId, JSON.stringify({ reason }), at]);
+    await c.query(`delete from sessions where user_id = $1`, [userId]);
+    const withdraw = () => c.query(
+      `update items set status = 'removed', fix_deadline = null, review_requested_at = null, updated_at = $2 where seller_id = $1 and status in ('active','draft','hidden')`, [userId, at]);
+    await withdraw();
+    const refunds: { providerRef: string; amountMinor: number }[] = [];
+    const ids = (await c.query(
+      `select id from orders where (buyer_id = $1 or seller_id = $1) and status in ('pending_payment','paid','in_delivery','delivered','disputed') order by id for update`, [userId])).rows.map((r) => r.id as string);
+    for (const id of ids) {
+      const o = await loadOrder(c, id, true);
+      const other = o.buyerId === userId ? o.sellerId : o.buyerId;
+      const role = other === o.buyerId ? "buyer" as const : "seller" as const;
+      const title = await orderTitleOf(c, id);
+      if (o.status === "pending_payment" || (o.status === "paid" && o.sellerId === userId)) {
+        const refunded = o.status === "paid";
+        if (refunded) {
+          const r = await refundEscrowTx(c, o);
+          if (r) refunds.push(r);
+        }
+        await c.query(`update orders set status = 'cancelled', cancelled_at = $2 where id = $1`, [id, at]);
+        await closePendingTx(c, id);
+        await notifyTx(c, { userId: other, kind: "order_cancelled", payload: { orderId: id, itemTitle: title, role, moderation: true, refunded }, eventKey: `order_cancelled:${id}` }, jobs);
+      } else if (o.status === "paid" || o.status === "in_delivery" || o.status === "delivered") {
+        await c.query(`update orders set status = 'disputed' where id = $1`, [id]);
+        await closePendingTx(c, id);
+        const d = (await c.query(
+          `insert into disputes (order_id, opened_by, reason, description, status, opened_at, updated_at) values ($1,$2,'other',$3,'open',$4,$4) returning id`, [id, staffId, BAN_DISPUTE_TEXT, at])).rows[0];
+        await notifyTx(c, { userId: other, kind: "dispute_opened", payload: { orderId: id, disputeId: d.id, itemTitle: title }, eventKey: `dispute_opened:${d.id}` }, jobs);
+      }
+    }
+    await withdraw();
+    return refunds;
+  }
+  // ---- fin agent V
 
   async function reportViewOf(q: Queryable, id: string): Promise<ReportView> {
     const r = (await q.query(
@@ -626,6 +705,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
           isNew = true;
         }
         await c.query(`delete from otp_codes where phone = $1`, [phone]);
+        if (u.status === "banned") return { err: accountBanned() }; // agent V : seulement après un code juste, pour ne rien révéler à un tiers
         return { user: userOf(u), isNew };
       });
       if ("err" in out) throw out.err;
@@ -666,6 +746,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
       const token = randomBytes(32).toString("base64url");
       const expiresAt = now() + 30 * ONE_DAY;
       await withTx(pool, async (c) => {
+        await assertNotBanned(c, userId); // agent V
         await c.query(
           `insert into sessions (user_id, token_hash, user_agent, created_at, last_seen_at, expires_at) values ($1,$2,$3,$4,$4,$5)`,
           [userId, sha256(token), meta?.userAgent?.slice(0, 200) ?? null, ts(now()), ts(expiresAt)],
@@ -679,7 +760,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
       if (!token || token.length > 200) return null;
       const r = await pool.query(
         `select p.*, (select max(ends_at) from sanctions where user_id = p.id and kind = 'suspension' and ends_at > $2) as suspended_until
-         from sessions s join profiles p on p.id = s.user_id where s.token_hash = $1 and s.expires_at > $2 and p.deleted_at is null`,
+         from sessions s join profiles p on p.id = s.user_id where s.token_hash = $1 and s.expires_at > $2 and p.deleted_at is null and p.status <> 'banned'`,
         [sha256(token), ts(now())],
       );
       if (!r.rows[0]) return null;
@@ -706,7 +787,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
           if ((await walletBalance(c, userId, "seller_available", cur)) > 0 || (await walletBalance(c, userId, "payout_pending", cur)) > 0)
             throw new AppError("ACCOUNT_HAS_FUNDS", "Retire l'argent de ton portefeuille avant de supprimer ton compte.", 409);
         }
-        await c.query(`update items set status = 'removed' where seller_id = $1 and status in ('active','draft')`, [userId]);
+        await c.query(`update items set status = 'removed' where seller_id = $1 and status in ('active','draft','hidden')`, [userId]);
         await c.query(`delete from sessions where user_id = $1`, [userId]);
         await c.query(`delete from favourites where user_id = $1`, [userId]);
         await c.query(`delete from cart_items where user_id = $1`, [userId]); // ---- agent J
@@ -873,7 +954,17 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
         ...cardOf(x, fees), brand: x.brand, sizeLabel: x.size_label, description: x.description, photos, condition: x.condition,
         categoryName: x.category_name ?? "", categoryNames: pickNames(x.category_names), sellerId: x.seller_id,
         seller: profileOf({ id: x.p_id, display_name: x.display_name, bio: x.bio, area_id: x.p_area, verification_level: x.verification_level, rating_avg: x.rating_avg, rating_count: x.rating_count }),
+        categoryId: x.category_id, areaId: x.area_id,
       };
+      // ---- agent V : décision de modération, pour son vendeur seulement (motif général, jamais l'auteur du signalement)
+      if (x.seller_id === viewerId) {
+        const hidden = x.status === "hidden";
+        const until: number | null = x.fix_deadline?.getTime() ?? null;
+        const reviewAt: number | null = x.review_requested_at?.getTime() ?? null;
+        detail.moderation = hidden || (x.status === "removed" && x.hidden_reason)
+          ? { reason: reasonOf(x.hidden_reason), fixUntil: hidden ? until : null, reviewRequestedAt: hidden ? reviewAt : null, canFix: hidden && reviewAt === null && (until === null || now() < until) }
+          : null;
+      }
       return detail;
     },
 
@@ -887,6 +978,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
       return withTx(pool, async (c) => {
         const seller = (await c.query(`select id from profiles where id = $1 and deleted_at is null`, [sellerId])).rows[0];
         if (!seller) throw notFound("Compte");
+        await assertNotBanned(c, sellerId); // agent V
         const area = input.areaId && isUuid(input.areaId) ? (await c.query(`select id, lat, lng from areas where id = $1`, [input.areaId])).rows[0] : null;
         const r = await c.query(
           `insert into items (seller_id, category_id, title, description, condition, size_label, brand, price_minor, currency, status, area_id, lat, lng, created_at)
@@ -915,8 +1007,10 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
       const fees = await getFees();
       const bannedRules = await prohibited.compiled(); // agent E : chargé avant la transaction
       return withTx(pool, async (c) => {
+        const allowed = await notBannedLock(c, sellerId); // agent V : AVANT le verrou de l'annonce (même ordre que le blocage d'un membre)
         const it = (await c.query(`select * from items where id = $1 and seller_id = $2 for update`, [itemId, sellerId])).rows[0];
         if (!it) throw notFound("Annonce");
+        if (!allowed) throw accountBanned();
         if (it.status !== "draft") throw new AppError("INVALID_STATE", "Cette annonce est déjà publiée.", 409);
         const photos = (await c.query(`select storage_path from item_photos where item_id = $1 order by position`, [itemId])).rows.map((p) => photoUrl(p.storage_path));
         const cats = (await c.query(`select id, parent_id, slug, name->>'fr' as name, is_sellable from categories`)).rows
@@ -950,6 +1044,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
         return await withTx(pool, async (c) => {
           const buyer = (await c.query(`select id from profiles where id = $1 and deleted_at is null`, [buyerId])).rows[0];
           if (!buyer) throw notFound("Compte");
+          await assertNotBanned(c, buyerId); // agent V
           // Verrou de ligne, dans un ORDRE FIXE (par id) : deux acheteurs concurrents sont sérialisés, sans interblocage.
           const rows = (await c.query(`select * from items where id = any($1::uuid[]) order by id for update`, [ids])).rows;
           if (rows.length !== ids.length) throw notFound("Article");
@@ -1429,14 +1524,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
         if (d.status !== "open") throw new AppError("INVALID_STATE", "Ce litige est clos.", 409);
         const n = (await c.query(`select count(*)::int as n from dispute_evidence where dispute_id = $1 and author_id = $2 and storage_path is not null`, [disputeId, authorId])).rows[0].n as number;
         if (n >= MAX_EVIDENCE_PER_MEMBER) throw new AppError("EVIDENCE_LIMIT", `Tu as déjà ajouté ${MAX_EVIDENCE_PER_MEMBER} photos à ce litige : c'est le maximum.`, 409);
-        const at = ts(now());
-        const photoId = randomUUID();
-        const e = (await c.query(
-          `insert into dispute_evidence (dispute_id, author_id, storage_path, note, created_at) values ($1,$2,$3,$4,$5) returning id`,
-          [disputeId, authorId, `pp:${photoId}`, note || null, at])).rows[0];
-        await c.query(
-          `insert into private_photos (id, owner_id, mime, size, content, evidence_id, created_at) values ($1,$2,$3,$4,$5,$6,$7)`,
-          [photoId, authorId, photo.mime, photo.bytes.length, photo.bytes, e.id, at]);
+        const e = { id: await insertEvidencePhoto(c, disputeId, authorId, photo, note || null) };
         // agent F : l'autre partie est prévenue (les deux parties si c'est l'assistance)
         const order = await loadOrder(c, (await c.query(`select order_id from disputes where id = $1`, [disputeId])).rows[0].order_id as string);
         const title = await orderTitleOf(c, order.id);
@@ -1479,10 +1567,16 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
         if (text.length < 10) throw new AppError("VALIDATION", "Décris le problème en quelques mots (10 caractères au moins).", 422, { description: "Décris le problème en quelques mots (10 caractères au moins)." });
         if (text.length > 2000) throw new AppError("VALIDATION", "La description est limitée à 2 000 caractères.", 422, { description: "La description est limitée à 2 000 caractères." });
         if (!["not_received", "damaged", "not_as_described", "other"].includes(input.reason)) throw new AppError("VALIDATION", "Choisis le motif du problème.", 422, { reason: "Choisis le motif du problème." });
+        // ---- agent V : « abîmé » exige une photo, enregistrée dans CETTE transaction (pas de litige ouvert sans preuve)
+        const proof = input.reason === "damaged" ? decodePhotoDataUrl(input.photo) : null;
+        if (input.reason === "damaged" && !input.photo) throw new AppError("VALIDATION", "Ajoute au moins une photo de l'article abîmé.", 422, { photo: "Ajoute au moins une photo de l'article abîmé." });
+        if (input.reason === "damaged" && !proof) throw new AppError("VALIDATION", "Une photo est invalide ou trop lourde.", 422, { photo: PHOTO_INVALID_MESSAGE });
+        // ---- fin agent V
         await c.query(`update orders set status = 'disputed' where id = $1`, [orderId]);
         const d = (await c.query(
           `insert into disputes (order_id, opened_by, reason, description, status, opened_at, updated_at) values ($1,$2,$3,$4,'open',$5,$5) returning id`,
           [orderId, userId, input.reason, text, ts(now())])).rows[0];
+        if (proof) await insertEvidencePhoto(c, d.id, userId, proof, null); // agent V
         const other = userId === order.buyerId ? order.sellerId : order.buyerId;
         await notifyTx(c, { userId: other, kind: "dispute_opened", payload: { orderId, disputeId: d.id, itemTitle: await orderTitleOf(c, orderId) }, eventKey: `dispute_opened:${d.id}` }, jobs);
         return d.id as string;
@@ -1692,6 +1786,9 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
     async handleReport(staffId, reportId, action: ReportAction) {
       await requireRole(pool, staffId, ["moderator", "support", "admin"]);
       if (!isUuid(reportId)) throw notFound("Signalement");
+      const fees = await getFees(); // agent V
+      const refunds: { providerRef: string; amountMinor: number }[] = [];
+      const jobs: SmsJob[] = [];
       await withTx(pool, async (c) => {
         const r = (await c.query(`select * from reports where id = $1 for update`, [reportId])).rows[0];
         if (!r) throw notFound("Signalement");
@@ -1701,9 +1798,16 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
         if (action === "dismiss") status = "dismissed";
         else if (action === "hide_item") {
           if (r.target_type !== "item") throw new AppError("VALIDATION", "Seule une annonce peut être masquée.", 422);
-          const hid = (await c.query(`update items set status = 'hidden', updated_at = $2 where id = $1 and status = 'active' returning id, seller_id, title`, [r.target_id, ts(now())])).rows[0];
+          const fixUntil = now() + fees.hiddenFixMs; // agent V : délai de correction
+          const hid = (await c.query(`update items set status = 'hidden', hidden_reason = $3, fix_deadline = $4, review_requested_at = null, updated_at = $2 where id = $1 and status = 'active' returning id, seller_id, title`,
+            [r.target_id, ts(now()), r.reason, ts(fixUntil)])).rows[0];
           // agent F : le vendeur est prévenu, sans le détail du signalement (ni motif, ni auteur)
-          if (hid && hid.seller_id !== staffId) await notifyTx(c, { userId: hid.seller_id, kind: "listing_hidden", payload: { itemId: hid.id, itemTitle: hid.title }, eventKey: `listing_hidden:${reportId}` });
+          if (hid && hid.seller_id !== staffId) await notifyTx(c, { userId: hid.seller_id, kind: "listing_hidden", payload: { itemId: hid.id, itemTitle: hid.title, until: fixUntil }, eventKey: `listing_hidden:${reportId}` });
+        } else if (action === "ban_user") {
+          await requireRole(c, staffId, ["support", "admin"]); // agent V
+          const userId = r.target_type === "user" ? r.target_id : (await c.query(`select seller_id from items where id = $1`, [r.target_id])).rows[0]?.seller_id;
+          if (!userId) throw notFound("Membre");
+          refunds.push(...await banMemberTx(c, staffId, userId, r.reason, jobs));
         } else {
           const userId = r.target_type === "user" ? r.target_id : (await c.query(`select seller_id from items where id = $1`, [r.target_id])).rows[0]?.seller_id;
           if (!userId) throw notFound("Membre");
@@ -1716,8 +1820,136 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
         if (suspended) await notifyTx(c, { userId: (suspended as { userId: string }).userId, kind: "suspension", payload: { until: (suspended as { until: number }).until }, eventKey: `suspension:${reportId}` });
         if (r.reporter_id !== staffId) await notifyTx(c, { userId: r.reporter_id, kind: "report_handled", payload: {}, eventKey: `report_handled:${reportId}` });
       });
+      fireSms(jobs);
+      for (const x of refunds) await refundAtProvider(x);
       return reportViewOf(pool, reportId);
     },
+
+    // ---- agent V : blocage permanent et correction d'une annonce masquée
+    async listBannedMembers(staffId) {
+      await requireRole(pool, staffId, ["support", "admin"]);
+      const rows = (await pool.query(
+        `select p.id, p.display_name, s.reason, s.starts_at,
+           (select count(*)::int from orders o where o.status = 'disputed' and p.id in (o.buyer_id, o.seller_id)) as disputes,
+           coalesce((select jsonb_agg(jsonb_build_object('currency', b.currency, 'availableMinor', b.a, 'pendingMinor', b.p) order by b.currency desc) from (
+             select l.currency, -coalesce(sum(l.amount_minor) filter (where l.account = 'seller_available'), 0) as a, -coalesce(sum(l.amount_minor) filter (where l.account = 'payout_pending'), 0) as p
+             from ledger_entries l where l.user_id = p.id and l.account in ('seller_available','payout_pending') group by l.currency) b where b.a <> 0 or b.p <> 0), '[]'::jsonb) as balances
+         from profiles p join sanctions s on s.user_id = p.id and s.kind = 'ban' and s.ends_at is null
+         where p.status = 'banned' and p.deleted_at is null order by s.starts_at desc, p.id`)).rows;
+      return rows.map((x): BannedMember => ({
+        userId: x.id, displayName: x.display_name, reason: reasonOf(x.reason), bannedAt: x.starts_at.getTime(), openDisputes: x.disputes,
+        balances: (x.balances as { currency: string; availableMinor: number; pendingMinor: number }[]).map((b) => ({ currency: b.currency as Currency, availableMinor: Number(b.availableMinor), pendingMinor: Number(b.pendingMinor) })),
+      }));
+    },
+
+    async unbanUser(adminId, userId) {
+      await requireRole(pool, adminId, ["admin"]);
+      if (!isUuid(userId)) throw notFound("Membre");
+      await withTx(pool, async (c) => {
+        const u = (await c.query(`select status from profiles where id = $1 and deleted_at is null for no key update`, [userId])).rows[0];
+        if (!u) throw notFound("Membre");
+        if (u.status !== "banned") throw new AppError("INVALID_STATE", "Ce membre n'est pas bloqué.", 409);
+        await c.query(`update profiles set status = 'active' where id = $1`, [userId]);
+        await c.query(`update sanctions set ends_at = $2 where user_id = $1 and kind = 'ban' and ends_at is null`, [userId, ts(now())]);
+        await c.query(`insert into audit_log (actor_id, action, target_type, target_id, created_at) values ($1,'user_unbanned','user',$2,$3)`, [adminId, userId, ts(now())]);
+      });
+    },
+
+    async resubmitHiddenItem(sellerId, itemId, input) {
+      if (!isUuid(itemId) || !isUuid(sellerId)) throw notFound("Annonce");
+      const fees = await getFees();
+      const bannedRules = await prohibited.compiled();
+      await withTx(pool, async (c) => {
+        const allowed = await notBannedLock(c, sellerId);
+        const it = (await c.query(`select * from items where id = $1 and seller_id = $2 for update`, [itemId, sellerId])).rows[0];
+        if (!it) throw notFound("Annonce");
+        if (!allowed) throw accountBanned();
+        if (it.status !== "hidden") throw new AppError("INVALID_STATE", "Cette annonce n'est pas masquée : il n'y a rien à corriger.", 409);
+        if (it.review_requested_at) throw new AppError("INVALID_STATE", "Cette annonce est déjà en cours de vérification.", 409);
+        if (it.fix_deadline && now() >= it.fix_deadline.getTime()) throw new AppError("FIX_WINDOW_OVER", "Le délai pour corriger cette annonce est dépassé.", 409);
+        const cats = (await c.query(`select id, parent_id, slug, name->>'fr' as name, is_sellable from categories`)).rows
+          .map((x): Category => ({ id: x.id, parentId: x.parent_id, slug: x.slug, name: x.name, isSellable: x.is_sellable }));
+        const errors = validateListing(input, cats, fees);
+        if (Object.keys(errors).length) throw new AppError("VALIDATION", "Corrige les champs signalés.", 422, errors as Record<string, string>);
+        const banned = checkListingText(input, bannedRules);
+        if (banned) throw new AppError("PROHIBITED_ITEM", banned.hit.message, 422, { [banned.field]: banned.hit.message });
+        // Photos : celles déjà sur CETTE annonce (reconnues par leur adresse) sont gardées ; toute autre valeur doit être une vraie image.
+        const before = (await c.query(`select storage_path, bytes from item_photos where item_id = $1`, [itemId])).rows as { storage_path: string; bytes: number | null }[];
+        const next = input.photos.map((p) => {
+          const kept = before.find((b) => photoUrl(b.storage_path) === p);
+          const fresh = kept ? null : decodePhotoDataUrl(p);
+          if (!kept && !fresh) throw new AppError("VALIDATION", "Une photo est invalide ou trop lourde.", 422, { photos: "Photo invalide ou trop lourde (JPEG, PNG ou WebP, compressée)." });
+          return { kept, fresh };
+        });
+        await c.query(`delete from item_photos where item_id = $1`, [itemId]);
+        let pos = 0;
+        for (const n of next) {
+          let path = n.kept?.storage_path;
+          let size = n.kept?.bytes ?? null;
+          if (n.fresh) {
+            size = n.fresh.bytes.length;
+            path = `db:${(await c.query(`insert into photo_blobs (owner_id, mime, size, content, created_at) values ($1,$2,$3,$4,$5) returning id`, [sellerId, n.fresh.mime, size, n.fresh.bytes, ts(now())])).rows[0].id}`;
+          }
+          await c.query(`insert into item_photos (item_id, storage_path, position, bytes) values ($1,$2,$3,$4)`, [itemId, path, pos++, size]);
+        }
+        // Une photo retirée par le vendeur (peut-être celle qui posait problème) n'est plus servie.
+        const gone = before.filter((b) => b.storage_path.startsWith("db:") && !next.some((n) => n.kept === b)).map((b) => b.storage_path.slice(3));
+        if (gone.length) await c.query(`delete from photo_blobs where id = any($1::uuid[]) and owner_id = $2`, [gone, sellerId]);
+        const area = input.areaId && isUuid(input.areaId) ? (await c.query(`select id, lat, lng from areas where id = $1`, [input.areaId])).rows[0] : null;
+        await c.query(
+          `update items set title = $2, description = $3, category_id = $4, condition = $5, size_label = $6, brand = $7, price_minor = $8, currency = $9,
+             area_id = $10, lat = $11, lng = $12, review_requested_at = $13, updated_at = $13 where id = $1`,
+          [itemId, input.title.trim(), input.description ?? "", input.categoryId, input.condition, input.sizeLabel?.trim() || null, input.brand?.trim() || null,
+            input.priceMinor, input.currency, area?.id ?? null, area?.lat != null ? coarsen(area.lat) : null, area?.lng != null ? coarsen(area.lng) : null, ts(now())]);
+      });
+    },
+
+    async listHiddenItemReviews(staffId) {
+      await requireRole(pool, staffId, ["support", "admin"]);
+      const rows = (await pool.query(
+        `select i.*, p.display_name as seller_name,
+           coalesce((select array_agg(ph.storage_path order by ph.position) from item_photos ph where ph.item_id = i.id), '{}') as paths
+         from items i join profiles p on p.id = i.seller_id
+         where i.status = 'hidden' and i.review_requested_at is not null order by i.review_requested_at, i.id limit 200`)).rows;
+      return rows.map((x): HiddenItemReview => ({
+        id: x.id, title: x.title, description: x.description, brand: x.brand, sizeLabel: x.size_label, priceMinor: x.price_minor, currency: x.currency,
+        photos: (x.paths as string[]).map(photoUrl), sellerName: x.seller_name, reason: reasonOf(x.hidden_reason), reviewRequestedAt: x.review_requested_at.getTime(),
+      }));
+    },
+
+    async reviewHiddenItem(staffId, itemId, decision) {
+      await requireRole(pool, staffId, ["support", "admin"]);
+      if (!isUuid(itemId)) throw notFound("Annonce");
+      await withTx(pool, async (c) => {
+        const it = (await c.query(`select id, seller_id, title, status, review_requested_at from items where id = $1 for update`, [itemId])).rows[0];
+        if (!it) throw notFound("Annonce");
+        if (it.seller_id === staffId) throw new AppError("OWN_TARGET", "Tu ne peux pas décider de ta propre annonce.", 409);
+        if (it.status !== "hidden" || !it.review_requested_at) throw new AppError("INVALID_STATE", "Cette annonce n'attend pas de vérification.", 409);
+        const restore = decision === "restore";
+        await c.query(
+          `update items set status = $2, hidden_reason = case when $3::boolean then null else hidden_reason end, fix_deadline = null, review_requested_at = null, updated_at = $4 where id = $1`,
+          [itemId, restore ? "active" : "removed", restore, ts(now())]);
+        await c.query(`insert into audit_log (actor_id, action, target_type, target_id, created_at) values ($1,$2,'item',$3,$4)`, [staffId, restore ? "item_restored" : "item_removed", itemId, ts(now())]);
+        const kind = restore ? "listing_restored" as const : "listing_removed" as const;
+        await notifyTx(c, { userId: it.seller_id, kind, payload: { itemId, itemTitle: it.title }, eventKey: `${kind}:${itemId}:${it.review_requested_at.getTime()}` });
+      });
+    },
+
+    async removeExpiredHiddenItems(o) {
+      const t = ts(o?.at ?? now());
+      return withTx(pool, async (c) => {
+        // `skip locked` : une annonce que son vendeur renvoie à cet instant est laissée au passage suivant.
+        const rows = (await c.query(
+          `select id, seller_id, title, fix_deadline from items where status = 'hidden' and review_requested_at is null and fix_deadline <= $1
+           order by fix_deadline limit 500 for update skip locked`, [t])).rows;
+        for (const it of rows) {
+          await c.query(`update items set status = 'removed', fix_deadline = null, updated_at = $2 where id = $1`, [it.id, ts(now())]);
+          await notifyTx(c, { userId: it.seller_id, kind: "listing_removed", payload: { itemId: it.id, itemTitle: it.title, auto: true }, eventKey: `listing_removed:${it.id}:${it.fix_deadline.getTime()}` });
+        }
+        return rows.length;
+      });
+    },
+    // ---- fin agent V
 
     async getWallet(userId) {
       const r = await pool.query(
@@ -1758,6 +1990,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
           }
           // Verrou consultatif PAR MEMBRE : deux retraits simultanés ne peuvent pas dépenser deux fois le même solde.
           await c.query(`select pg_advisory_xact_lock(hashtext($1))`, [`wallet:${userId}`]);
+          await assertNotBanned(c, userId); // agent V : le solde reste dû, l'assistance le traite
           if ((await walletBalance(c, userId, "seller_available", input.currency)) < amount + fee)
             throw new AppError("INSUFFICIENT_FUNDS", "Ton solde disponible est insuffisant (frais de retrait inclus).", 409);
           const p = (await c.query(

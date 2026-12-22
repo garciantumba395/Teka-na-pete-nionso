@@ -33,6 +33,8 @@ export default defineNamespace({
     describe: "Décris la situation",
     describe_hint: "Le montant reste bloqué pendant que l'assistance examine ta demande. Ne remets rien et ne paie rien en dehors de l'appli.",
     open_button: "Ouvrir le litige",
+    damaged_photo: "Ajouter une photo de l'article abîmé", // agent V
+    damaged_photo_hint: "Au moins une photo est obligatoire. Seuls toi, l'autre membre et l'assistance la voyez. Tu pourras en ajouter d'autres ensuite.",
     exchanges: "Échanges",
     no_messages: "Aucun message pour l'instant.",
     add_message: "Ajouter un message",
@@ -82,6 +84,8 @@ export default defineNamespace({
     describe: "Describe the situation",
     describe_hint: "The money stays held while support looks into your request. Don't hand over or pay anything outside the app.",
     open_button: "Open the dispute",
+    damaged_photo: "Add a photo of the damaged item", // agent V
+    damaged_photo_hint: "At least one photo is required. Only you, the other member and support can see it. You can add more afterwards.",
     exchanges: "Messages",
     no_messages: "No messages yet.",
     add_message: "Add a message",

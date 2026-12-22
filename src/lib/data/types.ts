@@ -16,6 +16,9 @@ import type {
   ReportTarget,
   ReportView,
   Review,
+  BannedMember,
+  HiddenItemDecision,
+  HiddenItemReview,
   Item,
   ItemCard,
   ItemDetail,
@@ -129,7 +132,8 @@ export interface DataLayer {
   sendMessage(conversationId: string, senderId: string, body: string): Promise<ChatMessage>;
 
   // Litiges : gèlent le séquestre ; seule l'équipe d'assistance (rôle support ou admin) tranche.
-  openDispute(orderId: string, userId: string, input: { reason: DisputeReason; description: string }): Promise<DisputeView>;
+  /** Motif « abîmé » (`damaged`) : `photo` OBLIGATOIRE (422 `details.photo`), enregistrée comme preuve dans la même opération. Ignorée pour les autres motifs. */
+  openDispute(orderId: string, userId: string, input: { reason: DisputeReason; description: string; photo?: string }): Promise<DisputeView>;
   getOrderDispute(orderId: string, viewerId: string): Promise<DisputeView | null>;
   getDisputeById(disputeId: string, viewerId: string): Promise<DisputeView>;
   addDisputeNote(disputeId: string, authorId: string, note: string): Promise<DisputeView>;
@@ -164,6 +168,31 @@ export interface DataLayer {
   createReport(reporterId: string, input: { targetType: ReportTarget; targetId: string; reason: ReportReason; details: string }): Promise<{ id: string; created: boolean }>;
   listReports(staffId: string, status?: ReportStatus): Promise<ReportView[]>;
   handleReport(staffId: string, reportId: string, action: ReportAction): Promise<ReportView>;
+
+  // ---- agent V : blocage permanent et correction d'une annonce masquée
+  // `handleReport(…, "ban_user")` : support et admin seulement (404 pour un modérateur), jamais contre un membre de l'équipe (409 TEAM_MEMBER).
+  // Effets, en une seule opération : sessions coupées, reconnexion refusée (403 ACCOUNT_BANNED), annonces retirées. Argent :
+  //   - commandes non payées : annulées ;
+  //   - membre bloqué VENDEUR, commande payée et pas encore remise : annulée, acheteur remboursé en totalité ;
+  //   - colis en route ou livré, ou membre bloqué ACHETEUR : litige ouvert, l'assistance tranche ;
+  //   - solde du portefeuille : intact et toujours dû (retraits en cours menés à terme), visible dans listBannedMembers.
+  /** Membres bloqués, avec leur solde dû (support, admin). */
+  listBannedMembers(staffId: string): Promise<BannedMember[]>;
+  /** Débloque un membre (admin seulement). Ses annonces retirées ne reviennent pas en vente. 409 s'il n'est pas bloqué. */
+  unbanUser(adminId: string, userId: string): Promise<void>;
+  /**
+   * Vendeur : corrige son annonce masquée et la renvoie en vérification, avant la fin du délai (409 FIX_WINDOW_OVER ensuite).
+   * Mêmes contrôles qu'à la publication, articles interdits compris ; en cas de refus rien n'est modifié.
+   * `photos` accepte les adresses des photos déjà présentes sur l'annonce et de nouvelles data URL.
+   */
+  resubmitHiddenItem(sellerId: string, itemId: string, input: ListingInput): Promise<void>;
+  /** Annonces corrigées en attente d'une décision, la plus ancienne d'abord (support, admin). */
+  listHiddenItemReviews(staffId: string): Promise<HiddenItemReview[]>;
+  /** Remet en ligne ou retire une annonce renvoyée en vérification (support, admin). Le vendeur est prévenu. */
+  reviewHiddenItem(staffId: string, itemId: string, decision: HiddenItemDecision): Promise<void>;
+  /** Tâche planifiée : retire les annonces masquées dont le délai est passé sans renvoi en vérification. Idempotente. `at` : horloge simulée (tests). */
+  removeExpiredHiddenItems(opts?: { at?: number }): Promise<number>;
+  // ---- fin agent V
 
   // Portefeuille
   getWallet(userId: string): Promise<Wallet>;

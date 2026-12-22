@@ -12,7 +12,9 @@ import { getData } from "@/lib/data";
 import { formatDateTime } from "@/lib/datetime";
 import { formatMoney } from "@/lib/money";
 import { currentUser } from "@/lib/session";
+import { INTL_LOCALE } from "@/i18n/config";
 import { getT } from "@/i18n/server";
+import { reportReasonLabel } from "@/lib/copy";
 import { categoryLabel } from "@/lib/categories";
 import type { Category } from "@/lib/types";
 
@@ -37,6 +39,8 @@ export default async function ItemPage({ params }: Props) {
   const own = me?.id === item.sellerId;
   const offer = me && !own ? await getData().getUsableOffer(item.id, me.id) : null; // ---- agent U : prix convenu de CE membre
   const payPriceMinor = offer?.protectedPriceMinor ?? item.protectedPriceMinor;
+  const mod = own ? item.moderation : null; // agent V
+  const fmt = new Intl.DateTimeFormat(INTL_LOCALE[locale], { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Kinshasa" });
   const available = item.status === "active";
   const condition = t(`catalog.condition_${item.condition}`);
   const categoryNames = (item as { categoryNames?: Category["names"] }).categoryNames; // renseigné par la couche de données (agent P)
@@ -66,7 +70,17 @@ export default async function ItemPage({ params }: Props) {
             {item.photos.length > 1 && <span className="hint">{t("catalog.photos_scroll", { count: item.photos.length })}</span>}
             {item.status === "sold" && <Banner kind="ok" title={t("ui.sold")}>{t("catalog.sold_body")}</Banner>}
             {item.status === "reserved" && <Banner kind="warn" title={t("ui.reserved")}>{t("catalog.reserved_body")}</Banner>}
-            {own && item.status !== "sold" && <Banner kind="info" title={t("catalog.own_title")}>{t("catalog.own_body")}</Banner>}
+            {/* ---- agent V : annonce masquée ou retirée, vue par son vendeur */}
+            {own && mod && item.status === "hidden" && (
+              <Banner kind="warn" title={mod.reviewRequestedAt ? t("catalog.review_title") : t("catalog.hidden_title")}>
+                {mod.reviewRequestedAt ? t("catalog.review_body") : !mod.canFix ? t("catalog.hidden_over") : mod.fixUntil ? t("catalog.hidden_fix_until", { date: fmt.format(mod.fixUntil) }) : t("catalog.hidden_fix_any")}
+                {" "}{t("catalog.hidden_reason", { reason: reportReasonLabel(t, mod.reason) })}
+              </Banner>
+            )}
+            {own && mod?.canFix && <Link href={`/items/${item.id}/edit`} className="btn btn-primary">{t("catalog.hidden_fix_link")}</Link>}
+            {own && item.status === "removed" && <Banner kind="warn" title={t("catalog.removed_title")}>{t("catalog.removed_body")}{mod && <> {t("catalog.hidden_reason", { reason: reportReasonLabel(t, mod.reason) })}</>}</Banner>}
+            {/* ---- fin agent V */}
+            {own && !["sold", "hidden", "removed"].includes(item.status) && <Banner kind="info" title={t("catalog.own_title")}>{t("catalog.own_body")}</Banner>}
           </div>
 
           <div className="stack-lg">

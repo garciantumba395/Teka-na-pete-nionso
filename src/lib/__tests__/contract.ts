@@ -631,7 +631,7 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
       });
       it("seule l'assistance tranche ; un tiers ne voit rien (404) ; un membre ne peut pas se servir de l'accès assistance", async () => {
         const { buyer, order } = await paidOrder("Acheteur L4", "+243821000104", 10_000);
-        const d = await data.openDispute(order.id, buyer.id, { reason: "damaged", description: "Écran fissuré à la remise." });
+        const d = await data.openDispute(order.id, buyer.id, { reason: "damaged", description: "Écran fissuré à la remise.", photo: PHOTO });
         const tiers = await signup("0831000105", "Tiers Litige");
         expect(code(await rejects(data.getDisputeById(d.id, tiers.id)))).toBe("NOT_FOUND");
         expect(code(await rejects(data.getOrderDispute(order.id, tiers.id)))).toBe("NOT_FOUND");
@@ -1359,7 +1359,7 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
         const a = await received("+243821000214");
         const b = await received("+243821000215");
         env.advance(FEES.claimWindowMs - HOUR);
-        const da = await data.openDispute(a.order.id, a.buyer.id, { reason: "damaged", description: "Le colis est arrivé écrasé." });
+        const da = await data.openDispute(a.order.id, a.buyer.id, { reason: "damaged", description: "Le colis est arrivé écrasé.", photo: PHOTO });
         const db2 = await data.openDispute(b.order.id, b.buyer.id, { reason: "not_as_described", description: "Ce n'est pas la bonne taille." });
         env.advance(10 * HOUR);
         expect(await data.releaseDeliveredOrders()).toBe(0);
@@ -1633,7 +1633,7 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
         await env.settleSms();
         expect(notifSms().map((s) => s.to)).toEqual([seller.phone]);
         const code6 = deriveHandoverCode(order.id);
-        const d = await data.openDispute(order.id, buyer.id, { reason: "damaged", description: "Écran fissuré à la remise." });
+        const d = await data.openDispute(order.id, buyer.id, { reason: "damaged", description: "Écran fissuré à la remise.", photo: PHOTO });
         await env.settleSms();
         expect(notifSms().map((s) => s.to)).toEqual([seller.phone, seller.phone]);
         await data.resolveDispute(staff(), d.id, "release_seller", "Paiement du vendeur.");
@@ -2076,7 +2076,7 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
         await data.handleReport(S("user-support-2"), r.id, "hide_item");
         const n = await ofKind(seller.id, "listing_hidden");
         expect(n).toHaveLength(1);
-        expect(n[0].payload).toEqual({ itemId: item.id, itemTitle: "Montre test" });
+        expect(n[0].payload).toEqual({ itemId: item.id, itemTitle: "Montre test", until: env.now() + FEES.hiddenFixMs }); // agent V : délai de correction
         const d = describeNotification(n[0]);
         expect(d.href).toBe(`/items/${item.id}`);
         expect(`${d.title} ${d.body}`).not.toMatch(/scam|arnaque|paiement|0899|signal/i);
@@ -3239,5 +3239,305 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
       });
     });
     // ---- fin agent U
+
+    // ---- agent V : blocage permanent, annonce masquée à corriger, photo obligatoire pour « abîmé »
+    describe("modération : blocage, correction, preuve", () => {
+      const support = () => S("user-support-3");
+      const moderator = () => S("user-moderator-1");
+      const admin = () => S("user-admin-1");
+      const usd = async (id: string) => (await data.getWallet(id)).balances.find((b) => b.currency === "USD")?.availableMinor ?? 0;
+      const kinds = async (id: string, kind: string) => (await data.listNotifications(id, { limit: 50 })).items.filter((n) => n.kind === kind);
+      const reportUser = async (reporterId: string, userId: string) => (await data.createReport(reporterId, { targetType: "user", targetId: userId, reason: "scam", details: "Texte privé du signalement." })).id;
+      const ban = async (reporterId: string, userId: string) => data.handleReport(support(), await reportUser(reporterId, userId), "ban_user");
+      const pay = async (orderId: string, buyerId: string) => {
+        await data.startPayment(orderId, buyerId, { method: "mpesa", msisdn: "0821111111", idempotencyKey: `k-${orderId}` });
+        await env.flush();
+      };
+      const buy = async (buyerId: string, itemId: string) => {
+        const o = await data.createOrder(buyerId, { itemIds: [itemId], deliveryMethod: "hand_delivery" });
+        await pay(o.id, buyerId);
+        return o;
+      };
+      const fix = (over: Record<string, unknown> = {}) => ({
+        title: "Robe corrigée", description: "Texte corrigé", categoryId: S("cat-robes"), condition: "good", sizeLabel: null, brand: null, priceMinor: 3000, currency: "USD", areaId: S("area-com-limete"), photos: [PHOTO], ...over,
+      });
+      async function hidden(n: string) {
+        const seller = await signup(`08119100${n}`, "Vendeur Masqué V");
+        const reporter = await signup(`08219100${n}`, "Signaleur V");
+        const item = await listing(seller.id);
+        const r = await data.createReport(reporter.id, { targetType: "item", targetId: item.id, reason: "counterfeit", details: "Texte privé du signalement." });
+        await data.handleReport(moderator(), r.id, "hide_item");
+        return { seller, reporter, item };
+      }
+
+      // ---------------------------------------------------------------- 1. blocage
+      it("blocage et offres : commande au prix convenu remboursée exactement ; offres du vendeur bloqué inutilisables", async () => {
+        const seller = await signup("0811910090", "Vendeur Offre Bloqué");
+        const buyer = await signup("0821910090", "Acheteur Offre Bloqué");
+        const agreed = async () => {
+          const item = await listing(seller.id, { priceMinor: 10_000 });
+          const conv = (await data.startConversation(buyer.id, item.id)).id;
+          const o = (await data.proposeOffer(conv, buyer.id, { amountMinor: 6000, currency: "USD" })).offer!;
+          await data.acceptOffer(o.id, seller.id);
+          return { item, conv, offer: o };
+        };
+        const paid = await agreed();
+        const waiting = await agreed();
+        const order = await buy(buyer.id, paid.item.id);
+        expect(order.itemsMinor).toBe(6000);
+        await ban(buyer.id, seller.id);
+        expect((await data.getOrder(order.id, buyer.id)).status).toBe("cancelled");
+        expect((await env.ledger()).filter((e) => e.account === "psp_clearing").map((e) => e.amountMinor).sort((x, y) => x - y)).toEqual([-order.totalMinor, order.totalMinor]);
+        expect(await account("order_escrow")).toBe(0);
+        for (const x of [paid, waiting]) {
+          expect(await data.getUsableOffer(x.item.id, buyer.id)).toBeNull();
+          expect((await rejects(data.createOrder(buyer.id, { itemIds: [x.item.id], deliveryMethod: "hand_delivery", offerIds: [x.offer.id] }))).status).toBe(409);
+          expect((await data.getConversation(x.conv, buyer.id)).offerForm).toBeNull();
+        }
+      });
+
+      it("blocage : réservé à support et admin, jamais contre l'équipe", async () => {
+        const seller = await signup("0811910001", "Vendeur B1");
+        const reporter = await signup("0821910001", "Signaleur B1");
+        const r = await reportUser(reporter.id, seller.id);
+        expect(code(await rejects(data.handleReport(moderator(), r, "ban_user")))).toBe("NOT_FOUND");
+        expect(code(await rejects(data.handleReport(reporter.id, r, "ban_user")))).toBe("NOT_FOUND");
+        expect((await data.getUser(seller.id))!.banned).toBe(false);
+        expect((await data.listReports(support())).map((x) => x.id)).toContain(r); // toujours à traiter
+        for (const team of [S("user-support-4"), moderator(), admin()]) {
+          const t = await reportUser(reporter.id, team);
+          expect(code(await rejects(data.handleReport(support(), t, "ban_user")))).toBe("TEAM_MEMBER");
+          expect((await data.getUser(team))!.banned).toBe(false);
+          await data.handleReport(support(), t, "dismiss");
+        }
+        expect((await data.handleReport(admin(), r, "ban_user")).status).toBe("actioned");
+        expect((await data.getUser(seller.id))!.banned).toBe(true);
+      });
+
+      it("blocage : sessions coupées, reconnexion et actions refusées, annonces retirées, profil public invisible", async () => {
+        const seller = await signup("0811910002", "Vendeur B2");
+        const reporter = await signup("0821910002", "Signaleur B2");
+        const active = await listing(seller.id);
+        const draft = await data.createDraft(seller.id, fix());
+        const sess = await data.createSession(seller.id);
+        await ban(reporter.id, seller.id);
+        expect(await data.getSessionUser(sess.token)).toBeNull();
+        expect(code(await rejects(data.createSession(seller.id)))).toBe("ACCOUNT_BANNED");
+        await data.requestOtp("0811910002");
+        expect(code(await rejects(data.verifyOtp("0811910002", "000000")))).not.toBe("ACCOUNT_BANNED"); // code faux : rien n'est révélé
+        const e = await rejects(data.verifyOtp("0811910002", "123456"));
+        expect([e.code, e.status]).toEqual(["ACCOUNT_BANNED", 403]);
+        expect(await data.getPublicProfile(seller.id)).toBeNull();
+        expect((await data.getItem(active.id, seller.id))!.status).toBe("removed");
+        expect(await data.getItem(active.id, reporter.id)).toBeNull();
+        expect(code(await rejects(data.publishItem(seller.id, draft.id)))).toBe("ACCOUNT_BANNED");
+        expect(code(await rejects(data.createDraft(seller.id, fix())))).toBe("ACCOUNT_BANNED");
+        const other = await listing(S("user-marie"));
+        expect(code(await rejects(data.createOrder(seller.id, { itemIds: [other.id], deliveryMethod: "hand_delivery" })))).toBe("ACCOUNT_BANNED");
+      });
+
+      it("blocage d'un vendeur : non payée annulée, payée remboursée en totalité, article jamais remis en vente", async () => {
+        const seller = await signup("0811910003", "Vendeur B3");
+        const a = await signup("0821910003", "Acheteur B3");
+        const b = await signup("0831910003", "Acheteur B3 bis");
+        const [i1, i2] = [await listing(seller.id), await listing(seller.id)];
+        const unpaid = await data.createOrder(a.id, { itemIds: [i1.id], deliveryMethod: "hand_delivery" });
+        const paid = await buy(b.id, i2.id);
+        const before = env.refunds();
+        await ban(a.id, seller.id);
+        expect((await data.getOrder(unpaid.id, a.id)).status).toBe("cancelled");
+        expect((await data.getOrder(paid.id, b.id)).status).toBe("cancelled");
+        expect(env.refunds()).toBe(before + 1);
+        expect(await account("order_escrow")).toBe(0);
+        expect(await ledgerSum("USD")).toBe(0);
+        for (const i of [i1, i2]) expect((await data.getItem(i.id, seller.id))!.status).toBe("removed");
+        const n = await kinds(b.id, "order_cancelled");
+        expect(n).toHaveLength(1);
+        expect(describeNotification(n[0]).body).toMatch(/Tu es remboursé/);
+        expect(describeNotification((await kinds(a.id, "order_cancelled"))[0]).body).not.toMatch(/remboursé/);
+      });
+
+      it("blocage : le solde reste intact, dû et visible par l'assistance ; retrait impossible, puis possible après déblocage par admin", async () => {
+        const seller = await signup("0811910004", "Vendeur B4");
+        const buyer = await signup("0821910004", "Acheteur B4");
+        const item = await listing(seller.id, { priceMinor: 10_000 });
+        const o = await buy(buyer.id, item.id);
+        await data.confirmDelivery(o.id, seller.id, deriveHandoverCode(o.id));
+        expect(await usd(seller.id)).toBe(10_000);
+        const live = await listing(seller.id);
+        await ban(buyer.id, seller.id);
+        expect(await usd(seller.id)).toBe(10_000);
+        expect((await data.getOrder(o.id, buyer.id)).status).toBe("completed"); // vente terminée : inchangée
+        const row = (await data.listBannedMembers(support())).find((m) => m.userId === seller.id)!;
+        expect(row).toMatchObject({ displayName: "Vendeur B4", reason: "scam", openDisputes: 0, balances: [{ currency: "USD", availableMinor: 10_000, pendingMinor: 0 }] });
+        const payout = () => data.requestPayout(seller.id, { method: "mpesa", msisdn: "0811910004", currency: "USD", amountMinor: 5000, idempotencyKey: "p-b4" });
+        expect(code(await rejects(payout()))).toBe("ACCOUNT_BANNED");
+        for (const who of [moderator(), buyer.id]) expect(code(await rejects(data.listBannedMembers(who)))).toBe("NOT_FOUND");
+        for (const who of [moderator(), support(), buyer.id]) expect(code(await rejects(data.unbanUser(who, seller.id)))).toBe("NOT_FOUND");
+        await data.unbanUser(admin(), seller.id);
+        expect(code(await rejects(data.unbanUser(admin(), seller.id)))).toBe("INVALID_STATE");
+        expect((await data.listBannedMembers(admin())).map((m) => m.userId)).not.toContain(seller.id);
+        await data.requestOtp("0811910004");
+        expect((await data.verifyOtp("0811910004", "123456")).user.id).toBe(seller.id);
+        expect((await data.getItem(live.id, seller.id))!.status).toBe("removed"); // rien ne revient en vente tout seul
+        await payout();
+        expect(await ledgerSum("USD")).toBe(0);
+        // peut être bloqué de nouveau
+        await ban(buyer.id, seller.id);
+        expect((await data.getUser(seller.id))!.banned).toBe(true);
+      });
+
+      it("blocage d'un acheteur : ses commandes payées passent en litige, l'argent reste bloqué ; vendeur prévenu, assistance tranche", async () => {
+        const { seller, buyer, item, order } = await paidOrder("Acheteur B5", "+243821910005", 10_000);
+        const reporter = await signup("0831910005", "Signaleur B5");
+        const refunds = env.refunds();
+        await ban(reporter.id, buyer.id);
+        expect((await data.getOrder(order.id, seller.id)).status).toBe("disputed");
+        expect(env.refunds()).toBe(refunds);
+        const d = (await data.getOrderDispute(order.id, seller.id))!;
+        expect(d.openedByName).toBe("Assistance");
+        expect(await kinds(seller.id, "dispute_opened")).toHaveLength(1);
+        expect((await data.listBannedMembers(support())).find((m) => m.userId === buyer.id)!.openDisputes).toBe(1);
+        await data.resolveDispute(support(), d.id, "refund_buyer", "Remboursement.");
+        expect(env.refunds()).toBe(refunds + 1);
+        expect((await data.getItem(item.id))!.status).toBe("active"); // le vendeur, lui, n'est pas bloqué
+        expect(await ledgerSum("USD")).toBe(0);
+      });
+
+      it("litige ouvert avant le blocage du vendeur : inchangé, et l'article remboursé plus tard ne revient pas en vente", async () => {
+        const seller = await signup("0811910006", "Vendeur B6");
+        const buyer = await signup("0821910006", "Acheteur B6");
+        const item = await listing(seller.id);
+        const o = await buy(buyer.id, item.id);
+        const d = await data.openDispute(o.id, buyer.id, { reason: "not_as_described", description: "Ce n'est pas la bonne taille." });
+        await ban(buyer.id, seller.id);
+        expect((await data.getOrderDispute(o.id, buyer.id))!.id).toBe(d.id);
+        await data.resolveDispute(support(), d.id, "refund_buyer");
+        expect((await data.getOrder(o.id, buyer.id)).status).toBe("refunded");
+        expect((await data.getItem(item.id, seller.id))!.status).toBe("removed");
+        expect(await ledgerSum("USD")).toBe(0);
+      });
+
+      it("paiement confirmé après le blocage du vendeur : remboursé, rien ne reste bloqué", async () => {
+        const seller = await signup("0811910007", "Vendeur B7");
+        const buyer = await signup("0821910007", "Acheteur B7");
+        const item = await listing(seller.id);
+        const o = await data.createOrder(buyer.id, { itemIds: [item.id], deliveryMethod: "hand_delivery" });
+        await data.startPayment(o.id, buyer.id, { method: "mpesa", msisdn: "0821111111", idempotencyKey: "k-b7" });
+        await ban(buyer.id, seller.id);
+        await env.flush();
+        expect((await data.getOrder(o.id, buyer.id)).status).toBe("cancelled");
+        expect(await account("order_escrow")).toBe(0);
+        expect(await ledgerSum("USD")).toBe(0);
+        expect(env.refunds()).toBe(1);
+        expect((await data.getItem(item.id, seller.id))!.status).toBe("removed");
+      });
+
+      // ---------------------------------------------------------------- 2. annonce masquée
+      it("annonce masquée : motif général et délai pour son vendeur seulement, sans auteur ni texte du signalement", async () => {
+        const { seller, reporter, item } = await hidden("11");
+        const mine = (await data.getItem(item.id, seller.id))!;
+        expect(mine.status).toBe("hidden");
+        expect(mine.moderation).toEqual({ reason: "counterfeit", fixUntil: env.now() + FEES.hiddenFixMs, reviewRequestedAt: null, canFix: true });
+        expect(JSON.stringify(mine)).not.toMatch(/Signaleur V|Texte privé/);
+        expect(await data.getItem(item.id, reporter.id)).toBeNull();
+        expect(code(await rejects(data.resubmitHiddenItem(reporter.id, item.id, fix())))).toBe("NOT_FOUND");
+        expect((await data.getItem((await listing(seller.id)).id, seller.id))!.moderation ?? null).toBeNull();
+      });
+
+      it("renvoi : validation et articles interdits contrôlés, puis modification enregistrée et mise en attente", async () => {
+        const { seller, item } = await hidden("12");
+        expect(code(await rejects(data.resubmitHiddenItem(seller.id, item.id, fix({ title: "" }))))).toBe("VALIDATION");
+        expect(code(await rejects(data.resubmitHiddenItem(seller.id, item.id, fix({ photos: ["/api/v1/photos/00000000-0000-4000-8000-000000000000"] }))))).toBe("VALIDATION");
+        const bad = await rejects(data.resubmitHiddenItem(seller.id, item.id, fix({ title: "Pistolet 9 mm" })));
+        expect(bad.code).toBe("PROHIBITED_ITEM");
+        expect(bad.details).toHaveProperty("title");
+        const before = (await data.getItem(item.id, seller.id))!;
+        expect([before.title, before.moderation!.canFix]).toEqual(["Robe test", true]); // un refus ne change rien
+        await data.resubmitHiddenItem(seller.id, item.id, fix({ photos: [before.photos[0], PHOTO] }));
+        const after = (await data.getItem(item.id, seller.id))!;
+        expect(after).toMatchObject({ title: "Robe corrigée", description: "Texte corrigé", priceMinor: 3000, areaId: S("area-com-limete"), status: "hidden" });
+        expect(after.photos).toHaveLength(2);
+        expect(after.photos[0]).toBe(before.photos[0]);
+        expect(after.moderation).toMatchObject({ reviewRequestedAt: env.now(), canFix: false });
+        expect(code(await rejects(data.resubmitHiddenItem(seller.id, item.id, fix())))).toBe("INVALID_STATE");
+        const normal = await listing(seller.id);
+        expect(code(await rejects(data.resubmitHiddenItem(seller.id, normal.id, fix())))).toBe("INVALID_STATE"); // réservé aux annonces masquées
+      });
+
+      it("décision : support ou admin seulement ; remise en ligne ou retrait, vendeur prévenu une fois", async () => {
+        const a = await hidden("13");
+        expect(code(await rejects(data.reviewHiddenItem(support(), a.item.id, "restore")))).toBe("INVALID_STATE"); // pas encore renvoyée
+        await data.resubmitHiddenItem(a.seller.id, a.item.id, fix());
+        for (const who of [moderator(), a.seller.id]) {
+          expect(code(await rejects(data.listHiddenItemReviews(who)))).toBe("NOT_FOUND");
+          expect(code(await rejects(data.reviewHiddenItem(who, a.item.id, "restore")))).toBe("NOT_FOUND");
+        }
+        const q = (await data.listHiddenItemReviews(support())).find((x) => x.id === a.item.id)!;
+        expect(q).toMatchObject({ title: "Robe corrigée", reason: "counterfeit", sellerName: "Vendeur Masqué V", priceMinor: 3000 });
+        await data.reviewHiddenItem(support(), a.item.id, "restore");
+        expect((await data.getItem(a.item.id, a.reporter.id))!.status).toBe("active");
+        expect((await data.getItem(a.item.id, a.seller.id))!.moderation ?? null).toBeNull();
+        expect(await kinds(a.seller.id, "listing_restored")).toHaveLength(1);
+        expect(code(await rejects(data.reviewHiddenItem(support(), a.item.id, "remove")))).toBe("INVALID_STATE");
+        // masquée une seconde fois : nouveau délai, puis retrait
+        env.advance(1000);
+        const r = await data.createReport(a.reporter.id, { targetType: "item", targetId: a.item.id, reason: "offensive", details: "" });
+        await data.handleReport(moderator(), r.id, "hide_item");
+        expect((await data.getItem(a.item.id, a.seller.id))!.moderation).toEqual({ reason: "offensive", fixUntil: env.now() + FEES.hiddenFixMs, reviewRequestedAt: null, canFix: true });
+        await data.resubmitHiddenItem(a.seller.id, a.item.id, fix());
+        await data.reviewHiddenItem(admin(), a.item.id, "remove");
+        const gone = (await data.getItem(a.item.id, a.seller.id))!;
+        expect([gone.status, gone.moderation?.canFix]).toEqual(["removed", false]);
+        expect(await kinds(a.seller.id, "listing_removed")).toHaveLength(1);
+        expect(await data.listHiddenItemReviews(support())).toEqual([]);
+      });
+
+      it("délai dépassé : correction refusée, retrait par la tâche, idempotente ; une annonce renvoyée à temps est épargnée", async () => {
+        const late = await hidden("14");
+        const sent = await hidden("15");
+        await data.resubmitHiddenItem(sent.seller.id, sent.item.id, fix());
+        env.advance(FEES.hiddenFixMs - 1);
+        expect(await data.removeExpiredHiddenItems()).toBe(0);
+        expect((await data.getItem(late.item.id, late.seller.id))!.moderation!.canFix).toBe(true);
+        env.advance(1);
+        expect((await data.getItem(late.item.id, late.seller.id))!.moderation!.canFix).toBe(false);
+        expect(code(await rejects(data.resubmitHiddenItem(late.seller.id, late.item.id, fix())))).toBe("FIX_WINDOW_OVER");
+        expect(await data.removeExpiredHiddenItems()).toBe(1);
+        expect(await data.removeExpiredHiddenItems()).toBe(0);
+        expect((await data.getItem(late.item.id, late.seller.id))!.status).toBe("removed");
+        const n = await kinds(late.seller.id, "listing_removed");
+        expect(n).toHaveLength(1);
+        expect(describeNotification(n[0]).body).toMatch(/pas été corrigée dans le délai/);
+        expect((await data.getItem(sent.item.id, sent.seller.id))!.status).toBe("hidden");
+        await data.reviewHiddenItem(support(), sent.item.id, "restore");
+        expect((await data.getItem(sent.item.id))!.status).toBe("active");
+      });
+
+      // ---------------------------------------------------------------- 3. preuve obligatoire
+      it("litige « abîmé » : photo exigée et contrôlée ; un refus n'ouvre rien ; acceptée, elle est la première preuve", async () => {
+        const { buyer, seller, order } = await paidOrder("Acheteur P1", "+243821910021", 2500);
+        const input = { reason: "damaged" as const, description: "Le talon est cassé depuis la remise." };
+        for (const photo of [undefined, "", "data:text/html;base64,PGI+", "data:image/jpeg;base64,AAAA"]) {
+          const e = await rejects(data.openDispute(order.id, buyer.id, { ...input, photo }));
+          expect([e.code, e.status]).toEqual(["VALIDATION", 422]);
+          expect(e.details).toHaveProperty("photo");
+          expect(await data.getOrderDispute(order.id, buyer.id)).toBeNull();
+          expect((await data.getOrder(order.id, buyer.id)).status).toBe("paid");
+        }
+        const d = await data.openDispute(order.id, buyer.id, { ...input, photo: PHOTO });
+        expect(d.evidence).toHaveLength(1);
+        expect(d.evidence[0]).toMatchObject({ mine: true, staff: false, note: "" });
+        expect((await data.getOrderDispute(order.id, seller.id))!.evidence).toHaveLength(1);
+        expect(await kinds(seller.id, "dispute_opened")).toHaveLength(1);
+        expect(await kinds(seller.id, "dispute_evidence")).toHaveLength(0); // une seule notification pour l'ouverture
+      });
+      it("autres motifs : aucune photo exigée, et une photo jointe n'est pas enregistrée", async () => {
+        const { buyer, order } = await paidOrder("Acheteur P2", "+243821910022", 2500);
+        const d = await data.openDispute(order.id, buyer.id, { reason: "other", description: "Un autre problème à régler.", photo: PHOTO });
+        expect(d.evidence).toEqual([]);
+      });
+    });
+    // ---- fin agent V
   });
 }

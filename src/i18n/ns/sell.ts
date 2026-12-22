@@ -35,6 +35,8 @@ export default defineNamespace({
     field_area_hint: "Commune. Seule une position approximative est enregistrée.",
     area_unspecified: "Non précisé",
     publish: "Publier l'annonce",
+    fix_title: "Corriger l'annonce", // agent V
+    fix_submit: "Renvoyer en vérification",
     // Photos
     photos: "Photos",
     photo: "Photo {n}",
@@ -75,6 +77,8 @@ export default defineNamespace({
     field_area_hint: "Commune (district). Only an approximate location is saved.",
     area_unspecified: "Not specified",
     publish: "Publish the listing",
+    fix_title: "Fix the listing", // agent V
+    fix_submit: "Send back for review",
     photos: "Photos",
     photo: "Photo {n}",
     photos_max: "Maximum {max} photos: some were not added.",

@@ -20,7 +20,7 @@ import {
 import { ConsoleSmsProvider, type SmsProvider } from "../sms/provider";
 import { FakeMobileMoneyProvider } from "../payments/fake-provider";
 import {
-  AppError, amountMatches, type Area, type Category, type ChatMessage, type ConversationSummary, type CourierDue, type Currency, type DisputeNote, type DisputeOutcome, type DisputeReason, type DisputeStatus, type DisputeSummary, type DisputeView, type ReportAction, type ReportReason, type ReportStatus, type ReportTarget, type ReportView, type Review, type UserRole, type Item, type ItemCard, type ItemDetail, type ItemQuery, type LedgerEntry, type Order, type OrderAction, type OrderView, type CancelRequestStatus, type Payment, type PaymentMethod, type Payout, type DisputeEvidence,
+  AppError, amountMatches, type Area, type Category, type ChatMessage, type ConversationSummary, type CourierDue, type Currency, type DisputeNote, type DisputeOutcome, type DisputeReason, type DisputeStatus, type DisputeSummary, type DisputeView, type ReportAction, type ReportReason, type ReportStatus, type ReportTarget, type ReportView, type Review, type UserRole, type Item, type ItemCard, type ItemDetail, type ItemQuery, type LedgerEntry, type Order, type OrderAction, type OrderView, type CancelRequestStatus, type Payment, type PaymentMethod, type Payout, type DisputeEvidence, type BannedMember, type HiddenItemReview, type ItemModeration,
   type ProviderEvent, type PublicProfile, type User, type Wallet,
   type ShipmentEventKind, type ShipmentStatus, type ShipmentView, type ShippingQuote,
 } from "../types";
@@ -72,6 +72,8 @@ interface ShipmentRec {
 }
 
 const LOST_DEFAULT_TEXT = "Colis signalé perdu : il n'est pas arrivé à destination.";
+/** agent V : description des litiges ouverts par l'assistance quand un des deux membres est bloqué. */
+const BAN_DISPUTE_TEXT = "Litige ouvert par l'assistance : le compte de l'un des deux membres est bloqué. L'argent reste protégé en attendant la décision.";
 const METHODS: PaymentMethod[] = ["mpesa", "orange_money", "airtel_money", "africell_money"];
 const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
@@ -115,6 +117,12 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
   const reviews: ReviewRec[] = [];
   const reports = new Map<string, ReportRec>();
   const suspensions: { userId: string; endsAt: number }[] = [];
+  // ---- agent V : blocage permanent et annonces masquées (motif général, délai, renvoi en vérification)
+  const bans = new Map<string, { reason: ReportReason; at: number }>();
+  const hiddenMeta = new Map<string, { reason: ReportReason; fixUntil: number | null; reviewAt: number | null }>();
+  const accountBanned = () => new AppError("ACCOUNT_BANNED", "Ton compte est bloqué définitivement. S'il reste de l'argent sur ton solde, il te reste dû : contacte l'assistance.", 403);
+  const assertNotBanned = (userId: string) => { if (bans.has(userId)) throw accountBanned(); };
+  // ---- fin agent V
   const convs = new Map<string, ConvRec>();
   const messages: MsgRec[] = [];
   // ---- agent B : photos de preuve et de messagerie
@@ -250,7 +258,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       for (const id of order.itemIds) {
         openItem.delete(id);
         const it = items.get(id);
-        if (it && it.status === "reserved") it.status = "active";
+        if (it && it.status === "reserved") it.status = bans.has(it.sellerId) ? "removed" : "active"; // agent V : jamais remis en vente si le vendeur est bloqué
       }
     } else if (to === "completed") {
       for (const id of order.itemIds) {
@@ -470,7 +478,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
     const it = items.get(order.itemIds[0]);
     return {
       id: d.id, orderId: d.orderId, status: d.status, reason: d.reason, description: d.description,
-      openedByName: profileOf(d.openedBy).displayName, openedByMe: d.openedBy === viewerId, openedAt: d.openedAt, resolvedAt: d.resolvedAt,
+      openedByName: d.openedBy === order.buyerId || d.openedBy === order.sellerId ? profileOf(d.openedBy).displayName : "Assistance", openedByMe: d.openedBy === viewerId, openedAt: d.openedAt, resolvedAt: d.resolvedAt,
       notes: disputeNotes.filter((n) => n.disputeId === d.id).sort((a, b) => a.createdAt - b.createdAt).map((n): DisputeNote => ({
         id: n.id, authorName: n.staff ? "Assistance" : profileOf(n.authorId).displayName, mine: n.authorId === viewerId, staff: n.staff, note: n.note, createdAt: n.createdAt,
       })),
@@ -487,6 +495,50 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
     const label = r.targetType === "item" ? (items.get(r.targetId)?.title ?? "Annonce supprimée") : profileOf(r.targetId).displayName;
     return { id: r.id, targetType: r.targetType, targetId: r.targetId, targetLabel: label, reason: r.reason, details: r.details, reporterName: profileOf(r.reporterId).displayName, status: r.status, createdAt: r.createdAt };
   }
+
+  // ---- agent V : modération
+  function moderationView(it: Item): ItemModeration | null {
+    const m = hiddenMeta.get(it.id);
+    if (!m || (it.status !== "hidden" && it.status !== "removed")) return null;
+    const hidden = it.status === "hidden";
+    return { reason: m.reason, fixUntil: hidden ? m.fixUntil : null, reviewRequestedAt: hidden ? m.reviewAt : null, canFix: hidden && m.reviewAt === null && (m.fixUntil === null || now() < m.fixUntil) };
+  }
+
+  /**
+   * Blocage permanent (règles d'argent : voir DataLayer.listBannedMembers). Tous les changements d'état sont faits SANS point d'attente ;
+   * seuls les appels au fournisseur de paiement (remboursements) sont attendus, à la fin.
+   */
+  async function banMember(staffId: string, userId: string, reason: ReportReason): Promise<void> {
+    if (bans.has(userId)) return;
+    bans.set(userId, { reason, at: now() });
+    for (const [h, s] of sessions) if (s.userId === userId) sessions.delete(h);
+    for (const it of items.values()) if (it.sellerId === userId && ["active", "draft", "hidden"].includes(it.status)) it.status = "removed";
+    const refunds: Promise<void>[] = [];
+    for (const o of orders.values()) {
+      if (o.buyerId !== userId && o.sellerId !== userId) continue;
+      const other = o.buyerId === userId ? o.sellerId : o.buyerId;
+      const role = other === o.buyerId ? "buyer" as const : "seller" as const;
+      const cancelled = (refunded: boolean) => {
+        setOrderStatus(o, "cancelled");
+        o.cancelledAt = now();
+        closePending(o.id);
+        notifyAndSms({ userId: other, kind: "order_cancelled", payload: { orderId: o.id, itemTitle: orderTitle(o), role, moderation: true, refunded }, eventKey: `order_cancelled:${o.id}` });
+      };
+      if (o.status === "pending_payment") cancelled(false);
+      else if (o.status === "paid" && o.sellerId === userId) {
+        refunds.push(refundEscrow(o)); // écritures comptables immédiates, appel au fournisseur attendu plus bas
+        cancelled(true);
+      } else if (o.status === "paid" || o.status === "in_delivery" || o.status === "delivered") {
+        setOrderStatus(o, "disputed");
+        closePending(o.id);
+        const d: DisputeRec = { id: randomUUID(), orderId: o.id, openedBy: staffId, reason: "other", description: BAN_DISPUTE_TEXT, status: "open", openedAt: now(), resolvedAt: null };
+        disputes.set(d.id, d);
+        notifyAndSms({ userId: other, kind: "dispute_opened", payload: { orderId: o.id, disputeId: d.id, itemTitle: orderTitle(o) }, eventKey: `dispute_opened:${d.id}` });
+      }
+    }
+    await Promise.all(refunds);
+  }
+  // ---- fin agent V
 
   function loadOrder(orderId: string): Order {
     const o = orders.get(orderId);
@@ -571,6 +623,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
         isNew = true;
       }
       otps.delete(phone);
+      assertNotBanned(user.id); // agent V : seulement après un code juste, pour ne rien révéler à un tiers
       return { user, isNew };
     },
 
@@ -578,11 +631,11 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       const u = deleted.has(id) ? null : (users.get(id) ?? null);
       if (!u) return null;
       const until = Math.max(0, ...suspensions.filter((s) => s.userId === id && s.endsAt > now()).map((s) => s.endsAt));
-      return { ...u, role: u.role ?? "member", suspendedUntil: until > 0 ? until : null };
+      return { ...u, role: u.role ?? "member", suspendedUntil: until > 0 ? until : null, banned: bans.has(id) };
     },
     async getPublicProfile(id) {
       const u = users.get(id);
-      return u && !deleted.has(id) ? publicProfile(u) : null;
+      return u && !deleted.has(id) && !bans.has(id) ? publicProfile(u) : null;
     },
     async updateMe(userId, patch) {
       const u = users.get(userId);
@@ -601,6 +654,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
     // ---- sessions, limites, entretien
     async createSession(userId) {
       if (!users.has(userId) || deleted.has(userId)) throw notFound("Compte");
+      assertNotBanned(userId); // agent V
       const token = randomBytes(32).toString("base64url");
       const expiresAt = now() + 30 * 86400_000;
       sessions.set(sha256(token), { userId, expiresAt });
@@ -608,7 +662,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
     },
     async getSessionUser(token) {
       const s = sessions.get(sha256(token));
-      if (!s || s.expiresAt < now()) return null;
+      if (!s || s.expiresAt < now() || bans.has(s.userId)) return null;
       return api.getUser(s.userId);
     },
     async deleteSession(token) {
@@ -627,7 +681,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       const w = await api.getWallet(userId);
       if (w.balances.some((b) => b.availableMinor > 0 || b.pendingMinor > 0))
         throw new AppError("ACCOUNT_HAS_FUNDS", "Retire l'argent de ton portefeuille avant de supprimer ton compte.", 409);
-      for (const it of items.values()) if (it.sellerId === userId && (it.status === "active" || it.status === "draft")) it.status = "removed";
+      for (const it of items.values()) if (it.sellerId === userId && (it.status === "active" || it.status === "draft" || it.status === "hidden")) it.status = "removed";
       u.displayName = "Membre supprimé";
       u.bio = "";
       u.phone = `deleted:${userId}`;
@@ -726,12 +780,15 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
         ...toCard(it, undefined, viewerId), brand: it.brand, sizeLabel: it.sizeLabel, description: it.description, photos: it.photos, condition: it.condition,
         categoryName: categories.find((c) => c.id === it.categoryId)?.name ?? "",
         categoryNames: { ...(categories.find((c) => c.id === it.categoryId)?.names ?? {}) }, seller: publicProfile(seller), sellerId: it.sellerId,
+        categoryId: it.categoryId, areaId: it.areaId,
       };
+      if (it.sellerId === viewerId) detail.moderation = moderationView(it); // agent V : pour son vendeur seulement
       return detail;
     },
 
     async createDraft(sellerId, input: ListingInput) {
       if (!users.has(sellerId)) throw notFound("Compte");
+      assertNotBanned(sellerId); // agent V
       const photos = input.photos ?? [];
       if (photos.length > FEES.maxPhotos) throw new AppError("VALIDATION", `Tu peux ajouter ${FEES.maxPhotos} photos au maximum.`, 422, { photos: `Maximum ${FEES.maxPhotos} photos.` });
       for (const p of photos) {
@@ -754,6 +811,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
     async publishItem(sellerId, itemId) {
       const it = items.get(itemId);
       if (!it || it.sellerId !== sellerId) throw notFound("Annonce");
+      assertNotBanned(sellerId); // agent V
       if (it.status !== "draft") throw new AppError("INVALID_STATE", "Cette annonce est déjà publiée.", 409);
       const errors = validateListing(
         { title: it.title, description: it.description, categoryId: it.categoryId, condition: it.condition, sizeLabel: it.sizeLabel,
@@ -786,6 +844,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
     async createOrder(buyerId, input) {
       await api.expireUnpaidOrders();
       if (!users.has(buyerId)) throw notFound("Compte");
+      assertNotBanned(buyerId); // agent V
       if (input.deliveryMethod === "relay_point")
         throw new AppError("NOT_SUPPORTED", "La livraison en point relais n'est pas encore disponible.", 400);
       const ids = [...new Set(input.itemIds)];
@@ -1133,9 +1192,19 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       if (text.length < 10) throw new AppError("VALIDATION", "Décris le problème en quelques mots (10 caractères au moins).", 422, { description: "Décris le problème en quelques mots (10 caractères au moins)." });
       if (text.length > 2000) throw new AppError("VALIDATION", "La description est limitée à 2 000 caractères.", 422, { description: "La description est limitée à 2 000 caractères." });
       if (!["not_received", "damaged", "not_as_described", "other"].includes(input.reason)) throw new AppError("VALIDATION", "Choisis le motif du problème.", 422, { reason: "Choisis le motif du problème." });
+      // ---- agent V : « abîmé » exige une photo, contrôlée AVANT tout changement (pas de litige ouvert sans preuve)
+      const proof = input.reason === "damaged" ? decodePhotoDataUrl(input.photo) : null;
+      if (input.reason === "damaged" && !input.photo) throw new AppError("VALIDATION", "Ajoute au moins une photo de l'article abîmé.", 422, { photo: "Ajoute au moins une photo de l'article abîmé." });
+      if (input.reason === "damaged" && !proof) throw new AppError("VALIDATION", "Une photo est invalide ou trop lourde.", 422, { photo: PHOTO_INVALID_MESSAGE });
+      // ---- fin agent V
       setOrderStatus(order, "disputed");
       const d: DisputeRec = { id: randomUUID(), orderId, openedBy: userId, reason: input.reason, description: text, status: "open", openedAt: now(), resolvedAt: null };
       disputes.set(d.id, d);
+      if (proof) { // agent V : même enregistrement que addDisputeEvidence
+        const photoId = randomUUID();
+        privatePhotos.set(photoId, { id: photoId, ownerId: userId, mime: proof.mime, bytes: proof.bytes, scope: { type: "evidence", disputeId: d.id } });
+        evidenceRows.push({ id: randomUUID(), disputeId: d.id, authorId: userId, staff: false, photoId, note: "", createdAt: now() });
+      }
       const other = userId === order.buyerId ? order.sellerId : order.buyerId;
       notifyAndSms({ userId: other, kind: lostParcelFlow ? "parcel_lost" : "dispute_opened", payload: { orderId, disputeId: d.id, itemTitle: orderTitle(order) }, eventKey: `${lostParcelFlow ? "parcel_lost" : "dispute_opened"}:${d.id}` }); // agent F : « colis perdu » notifie en son nom
       return disputeView(d, userId);
@@ -1342,10 +1411,20 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
         const it = items.get(r.targetId);
         if (it && it.status === "active") {
           it.status = "hidden";
+          const fixUntil = now() + FEES.hiddenFixMs; // agent V : délai de correction
+          hiddenMeta.set(it.id, { reason: r.reason, fixUntil, reviewAt: null });
           // agent F : le vendeur est prévenu, sans le détail du signalement (ni motif, ni auteur)
-          if (it.sellerId !== staffId) notifyAndSms({ userId: it.sellerId, kind: "listing_hidden", payload: { itemId: it.id, itemTitle: it.title }, eventKey: `listing_hidden:${r.id}` });
+          if (it.sellerId !== staffId) notifyAndSms({ userId: it.sellerId, kind: "listing_hidden", payload: { itemId: it.id, itemTitle: it.title, until: fixUntil }, eventKey: `listing_hidden:${r.id}` });
         }
         r.status = "actioned";
+      } else if (action === "ban_user") {
+        requireRole(staffId, ["support", "admin"]); // agent V
+        const userId = r.targetType === "user" ? r.targetId : items.get(r.targetId)?.sellerId;
+        if (!userId || deleted.has(userId)) throw notFound("Membre");
+        if ((users.get(userId)?.role ?? "member") !== "member") throw new AppError("TEAM_MEMBER", "Un membre de l'équipe ne peut pas être bloqué.", 409);
+        const done = banMember(staffId, userId, r.reason);
+        r.status = "actioned";
+        await done;
       } else {
         const userId = r.targetType === "user" ? r.targetId : items.get(r.targetId)?.sellerId;
         if (!userId) throw notFound("Membre");
@@ -1358,6 +1437,100 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       if (r.reporterId !== staffId) notifyAndSms({ userId: r.reporterId, kind: "report_handled", payload: {}, eventKey: `report_handled:${r.id}` });
       return reportView(r);
     },
+
+    // ---- agent V : blocage permanent et correction d'une annonce masquée
+    async listBannedMembers(staffId) {
+      requireRole(staffId, ["support", "admin"]);
+      const out: BannedMember[] = [];
+      for (const [userId, b] of bans) {
+        if (deleted.has(userId)) continue;
+        out.push({
+          userId, displayName: profileOf(userId).displayName, reason: b.reason, bannedAt: b.at,
+          balances: (["USD", "CDF"] as Currency[])
+            .map((currency) => ({ currency, availableMinor: sellerAvailable(ledger, userId, currency) + 0, pendingMinor: sellerPending(ledger, userId, currency) + 0 })) // + 0 : jamais « -0 »
+            .filter((x) => x.availableMinor !== 0 || x.pendingMinor !== 0),
+          openDisputes: [...orders.values()].filter((o) => o.status === "disputed" && (o.buyerId === userId || o.sellerId === userId)).length,
+        });
+      }
+      return out.sort((a, b) => b.bannedAt - a.bannedAt);
+    },
+
+    async unbanUser(adminId, userId) {
+      requireRole(adminId, ["admin"]);
+      if (!users.has(userId) || deleted.has(userId)) throw notFound("Membre");
+      if (!bans.delete(userId)) throw new AppError("INVALID_STATE", "Ce membre n'est pas bloqué.", 409);
+    },
+
+    async resubmitHiddenItem(sellerId, itemId, input) {
+      const it = items.get(itemId);
+      if (!it || it.sellerId !== sellerId) throw notFound("Annonce");
+      assertNotBanned(sellerId);
+      const meta = hiddenMeta.get(itemId);
+      if (it.status !== "hidden" || !meta) throw new AppError("INVALID_STATE", "Cette annonce n'est pas masquée : il n'y a rien à corriger.", 409);
+      if (meta.reviewAt !== null) throw new AppError("INVALID_STATE", "Cette annonce est déjà en cours de vérification.", 409);
+      if (meta.fixUntil !== null && now() >= meta.fixUntil) throw new AppError("FIX_WINDOW_OVER", "Le délai pour corriger cette annonce est dépassé.", 409);
+      const errors = validateListing(input, categories);
+      if (Object.keys(errors).length) throw new AppError("VALIDATION", "Corrige les champs signalés.", 422, errors as Record<string, string>);
+      const banned = checkListingText(input, defaultCompiledRules());
+      if (banned) throw new AppError("PROHIBITED_ITEM", banned.hit.message, 422, { [banned.field]: banned.hit.message });
+      for (const p of input.photos) {
+        if (!it.photos.includes(p) && !decodePhotoDataUrl(p))
+          throw new AppError("VALIDATION", "Une photo est invalide ou trop lourde.", 422, { photos: "Photo invalide ou trop lourde (JPEG, PNG ou WebP, compressée)." });
+      }
+      const area = input.areaId ? areas.find((a) => a.id === input.areaId) : undefined;
+      Object.assign(it, {
+        title: input.title.trim(), description: input.description ?? "", categoryId: input.categoryId, condition: input.condition as Item["condition"],
+        sizeLabel: input.sizeLabel?.trim() || null, brand: input.brand?.trim() || null, priceMinor: input.priceMinor, currency: input.currency as Currency,
+        areaId: area?.id ?? null, lat: area?.lat != null ? coarsen(area.lat) : null, lng: area?.lng != null ? coarsen(area.lng) : null, photos: [...input.photos],
+      });
+      meta.reviewAt = now();
+    },
+
+    async listHiddenItemReviews(staffId) {
+      requireRole(staffId, ["support", "admin"]);
+      return [...hiddenMeta].flatMap(([id, m]): HiddenItemReview[] => {
+        const it = items.get(id);
+        if (!it || it.status !== "hidden" || m.reviewAt === null) return [];
+        return [{
+          id, title: it.title, description: it.description, brand: it.brand, sizeLabel: it.sizeLabel, priceMinor: it.priceMinor, currency: it.currency,
+          photos: it.photos, sellerName: profileOf(it.sellerId).displayName, reason: m.reason, reviewRequestedAt: m.reviewAt,
+        }];
+      }).sort((a, b) => a.reviewRequestedAt - b.reviewRequestedAt);
+    },
+
+    async reviewHiddenItem(staffId, itemId, decision) {
+      requireRole(staffId, ["support", "admin"]);
+      const it = items.get(itemId);
+      if (!it) throw notFound("Annonce");
+      if (it.sellerId === staffId) throw new AppError("OWN_TARGET", "Tu ne peux pas décider de ta propre annonce.", 409);
+      const meta = hiddenMeta.get(itemId);
+      if (it.status !== "hidden" || !meta || meta.reviewAt === null) throw new AppError("INVALID_STATE", "Cette annonce n'attend pas de vérification.", 409);
+      const key = `${itemId}:${meta.reviewAt}`;
+      if (decision === "restore") {
+        it.status = "active";
+        hiddenMeta.delete(itemId);
+      } else {
+        it.status = "removed";
+        hiddenMeta.set(itemId, { reason: meta.reason, fixUntil: null, reviewAt: null });
+      }
+      const kind = decision === "restore" ? "listing_restored" as const : "listing_removed" as const;
+      notifyAndSms({ userId: it.sellerId, kind, payload: { itemId, itemTitle: it.title }, eventKey: `${kind}:${key}` });
+    },
+
+    async removeExpiredHiddenItems(o) {
+      const t = o?.at ?? now();
+      let n = 0;
+      for (const [id, m] of hiddenMeta) {
+        const it = items.get(id);
+        if (!it || it.status !== "hidden" || m.reviewAt !== null || m.fixUntil === null || m.fixUntil > t) continue;
+        it.status = "removed";
+        notifyAndSms({ userId: it.sellerId, kind: "listing_removed", payload: { itemId: id, itemTitle: it.title, auto: true }, eventKey: `listing_removed:${id}:${m.fixUntil}` });
+        m.fixUntil = null;
+        n++;
+      }
+      return n;
+    },
+    // ---- fin agent V
 
     async getWallet(userId) {
       const mine = ledger.filter((e) => e.userId === userId && e.account === "seller_available");
@@ -1380,6 +1553,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
         return dup;
       }
       if (!users.has(userId)) throw notFound("Compte");
+      assertNotBanned(userId); // agent V : le solde reste dû, l'assistance le traite
       if (input.currency !== "USD" && input.currency !== "CDF") throw new AppError("VALIDATION", "Devise non prise en charge.", 422);
       if (!METHODS.includes(input.method)) throw new AppError("VALIDATION", "Moyen de retrait non pris en charge.", 422);
       const msisdn = validateMsisdn(input.msisdn);

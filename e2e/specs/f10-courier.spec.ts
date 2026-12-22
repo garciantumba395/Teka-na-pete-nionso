@@ -1,6 +1,6 @@
 import type { APIRequestContext } from "@playwright/test";
 import { FEES } from "../../src/lib/fees";
-import { CRON_SECRET, ID, alerts, apiBuyAndPay, apiListing, apiPay, db, expect, isPg, money, open, staffPhone, test, waitForStatus, type Actor } from "../support";
+import { CRON_SECRET, ID, PHOTO, alerts, apiBuyAndPay, apiListing, apiPay, db, expect, file, isPg, jpegBuffer, money, open, staffPhone, test, waitForStatus, type Actor } from "../support";
 
 // Livraison par coursier local et libération automatique. Ce fichier est SÉRIE : les tâches planifiées lancées avec une horloge
 // simulée (asOf) agissent sur toutes les commandes « livrées » du serveur de test, que seul ce fichier fabrique.
@@ -147,6 +147,8 @@ test.describe("F10 Livraison par coursier", () => {
     await buyer.page.getByRole("link", { name: "J'ai un problème" }).click();
     await buyer.page.getByRole("radio", { name: "L'article est abîmé" }).check();
     await buyer.page.getByLabel("Décris la situation").fill("Le talon est cassé à l'ouverture du colis.");
+    await buyer.page.getByLabel("Choisir une photo").setInputFiles(file(await jpegBuffer(buyer.page))); // agent V : preuve obligatoire
+    await expect(buyer.page.getByRole("button", { name: "Retirer la photo" })).toBeVisible();
     await buyer.page.getByRole("button", { name: "Ouvrir le litige" }).click();
     await expect(buyer.page.getByText("Litige en cours").first()).toBeVisible();
     // la tâche, même 49 h plus tard, ne libère rien
@@ -169,7 +171,7 @@ test.describe("F10 Livraison par coursier", () => {
 
   test("F10-E2 après « reçu » : seul l'acheteur peut ouvrir un litige", async ({ makeActor }) => {
     const { seller, buyer, orderId } = await courierReceived(makeActor);
-    const body = { reason: "damaged", description: "Le colis est arrivé écrasé." };
+    const body = { reason: "damaged", description: "Le colis est arrivé écrasé.", photo: PHOTO };
     expect((await seller.request.post(`/api/v1/orders/${orderId}/dispute`, { data: body })).status()).toBe(409);
     expect((await buyer.request.post(`/api/v1/orders/${orderId}/dispute`, { data: body })).status()).toBe(201);
   });

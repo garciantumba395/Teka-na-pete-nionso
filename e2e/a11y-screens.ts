@@ -111,7 +111,7 @@ export function defineA11y(label: string) {
       // ---- fin agent U
       const item3 = await apiListing(seller.request);
       const disputedId = await apiBuyAndPay(buyer.request, item3.id);
-      const dsp = await buyer.request.post(`/api/v1/orders/${disputedId}/dispute`, { data: { reason: "damaged", description: "L'article est abîmé, voir les photos." } });
+      const dsp = await buyer.request.post(`/api/v1/orders/${disputedId}/dispute`, { data: { reason: "damaged", description: "L'article est abîmé, voir les photos.", photo: PHOTO } });
       const disputeId = (await dsp.json()).dispute.id as string;
       await buyer.request.post(`/api/v1/disputes/${disputeId}/evidence`, { data: { photo: PHOTO, note: "Le col est déchiré" } });
       await check("S11 litige : preuves (membre, ajout possible)", bp, `/orders/${disputedId}/dispute`);
@@ -124,6 +124,14 @@ export function defineA11y(label: string) {
       const admin = await makeActor("Admin access", adminPhone()); // agent G
       await check("S12 assistance : litige avec preuves", staff.page, `/staff/disputes/${disputeId}`);
       await check("Frais de livraison à régler (assistance)", staff.page, "/staff/courier-fees"); // agent G
+      // ---- agent V : membres bloqués, annonce masquée et sa correction
+      await check("Membres bloqués (assistance)", staff.page, "/staff/banned");
+      const masked = await apiListing(seller.request);
+      const maskedReport = await buyer.request.post("/api/v1/reports", { data: { targetType: "item", targetId: masked.id, reason: "other", details: "" } });
+      await staff.request.post(`/api/v1/staff/reports/${(await maskedReport.json()).report.id}`, { data: { action: "hide_item" } });
+      await check("S04 annonce masquée (son vendeur)", seller.page, `/items/${masked.id}`);
+      await check("Correction d'une annonce masquée", seller.page, `/items/${masked.id}/edit`);
+      // ---- fin agent V
       await check("Frais de livraison à régler (administrateur : réglage du mode)", admin.page, "/staff/courier-fees"); // agent G
       // on clôt ce litige : la file de l'assistance doit rester vide pour les tests qui la parcourent
       expect((await staff.request.post(`/api/v1/staff/disputes/${disputeId}/resolve`, { data: { outcome: "refund_buyer" } })).status()).toBe(200);

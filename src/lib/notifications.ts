@@ -43,6 +43,9 @@ export const NOTIFICATION_KINDS = [
   "offer_declined",
   "offer_withdrawn",
   // ---- fin agent U
+  // ---- agent V : suite donnée à une annonce masquée
+  "listing_restored",
+  "listing_removed",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -64,7 +67,9 @@ export interface NotificationPayload {
   refunded?: boolean;
   outcome?: "refund_buyer" | "release_seller";
   rating?: number;
-  /** Fin de suspension (ms depuis 1970). */
+  /** Commande annulée par la modération (compte du vendeur ou de l'acheteur bloqué). */
+  moderation?: boolean;
+  /** Fin de suspension, ou du délai de correction d'une annonce masquée (ms depuis 1970). */
   until?: number;
 }
 
@@ -147,6 +152,10 @@ function dayFmt(locale: Locale): Intl.DateTimeFormat {
   return f;
 }
 
+/** Date et heure en fuseau fixe (délai de correction d'une annonce masquée). */
+const dateTimeFmt = (locale: Locale) =>
+  new Intl.DateTimeFormat(INTL_LOCALE[locale], { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Kinshasa" });
+
 /** Texte, détail et lien (relatif au site) d'une notification, du point de vue de son destinataire, dans sa langue. */
 export function describeNotification(n: Pick<NotificationItem, "kind" | "payload">, locale: Locale = DEFAULT_LOCALE): { title: string; body: string; href: string | null } {
   const T = notifyT(locale);
@@ -170,7 +179,8 @@ export function describeNotification(n: Pick<NotificationItem, "kind" | "payload
     case "order_paid": return plain("order_paid");
     case "order_completed": return both("order_completed");
     case "order_cancelled": {
-      const body = p.auto ? t(buyer ? "order_cancelled_auto_buyer_body" : "order_cancelled_auto_seller_body", { item })
+      const body = p.moderation ? t(buyer && p.refunded ? "order_cancelled_moderation_refunded_body" : "order_cancelled_moderation_body", { item })
+        : p.auto ? t(buyer ? "order_cancelled_auto_buyer_body" : "order_cancelled_auto_seller_body", { item })
         : buyer ? t(p.refunded ? "order_cancelled_by_seller_refunded_body" : "order_cancelled_by_seller_body", { item })
         : t("order_cancelled_by_buyer_body", { item });
       return { title: t("order_cancelled_title"), body, href: order };
@@ -199,7 +209,12 @@ export function describeNotification(n: Pick<NotificationItem, "kind" | "payload
     case "parcel_lost": return plain("parcel_lost", dispute);
     case "parcel_auto_refunded": return both("parcel_auto_refunded");
     case "dispute_evidence": return plain("dispute_evidence", dispute);
-    case "listing_hidden": return plain("listing_hidden", p.itemId ? `/items/${p.itemId}` : null);
+    case "listing_hidden":
+      return {
+        title: t("listing_hidden_title"),
+        body: p.until ? t("listing_hidden_fix_body", { item, date: dateTimeFmt(locale).format(p.until) }) : t("listing_hidden_body", { item }), // agent V : délai de correction
+        href: p.itemId ? `/items/${p.itemId}` : null,
+      };
     // ---- fin agent F
     // ---- agent U : offres de prix. Pas de montant dans le texte ; le lien mène à la conversation.
     case "offer_received":
@@ -207,6 +222,11 @@ export function describeNotification(n: Pick<NotificationItem, "kind" | "payload
     case "offer_declined":
     case "offer_withdrawn": return plain(n.kind, p.conversationId ? `/inbox/${p.conversationId}` : "/inbox");
     // ---- fin agent U
+    // ---- agent V
+    case "listing_restored": return plain("listing_restored", p.itemId ? `/items/${p.itemId}` : null);
+    case "listing_removed":
+      return { title: t("listing_removed_title"), body: t(p.auto ? "listing_removed_auto_body" : "listing_removed_body", { item }), href: p.itemId ? `/items/${p.itemId}` : null };
+    // ---- fin agent V
     case "report_handled": return plain("report_handled", null);
     case "suspension":
       return {

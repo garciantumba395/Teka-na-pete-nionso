@@ -23,19 +23,22 @@ function Field({ id, label, hint, error, children }: { id: string; label: string
   );
 }
 
-export function SellForm({ categories, areas, defaultAreaId }: { categories: Category[]; areas: Area[]; defaultAreaId: string | null }) {
+/** agent V : valeurs d'une annonce masquée à corriger ; le formulaire la renvoie alors en vérification au lieu d'en créer une. */
+export interface SellFormEdit { itemId: string; title: string; description: string; categoryId: string; condition: string; sizeLabel: string; brand: string; price: string; currency: Currency; photos: string[] }
+
+export function SellForm({ categories, areas, defaultAreaId, edit }: { categories: Category[]; areas: Area[]; defaultAreaId: string | null; edit?: SellFormEdit }) {
   const { t, locale } = useI18n();
   const hydrated = useHydrated();
   const router = useRouter();
-  const [photos, setPhotos] = useState<string[]>([]);
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [categoryId, setCategoryId] = useState("");
-  const [condition, setCondition] = useState("");
-  const [sizeLabel, setSizeLabel] = useState("");
-  const [brand, setBrand] = useState("");
-  const [priceRaw, setPriceRaw] = useState("");
-  const [currency, setCurrency] = useState<Currency>("USD");
+  const [photos, setPhotos] = useState<string[]>(edit?.photos ?? []);
+  const [title, setTitle] = useState(edit?.title ?? "");
+  const [description, setDescription] = useState(edit?.description ?? "");
+  const [categoryId, setCategoryId] = useState(edit?.categoryId ?? "");
+  const [condition, setCondition] = useState(edit?.condition ?? "");
+  const [sizeLabel, setSizeLabel] = useState(edit?.sizeLabel ?? "");
+  const [brand, setBrand] = useState(edit?.brand ?? "");
+  const [priceRaw, setPriceRaw] = useState(edit?.price ?? "");
+  const [currency, setCurrency] = useState<Currency>(edit?.currency ?? "USD");
   const [areaId, setAreaId] = useState(defaultAreaId ?? "");
   const [errors, setErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -64,12 +67,18 @@ export function SellForm({ categories, areas, defaultAreaId }: { categories: Cat
     }
     setBusy(true);
     try {
+      if (edit) { // agent V
+        await api(`/items/${edit.itemId}/fix`, { body: input });
+        router.push(`/items/${edit.itemId}`);
+        router.refresh();
+        return;
+      }
       const draft = await api<{ item: { id: string } }>("/items", { body: input });
       await api(`/items/${draft.item.id}/publish`, { method: "POST", body: {} });
       router.push(`/items/${draft.item.id}`);
     } catch (e2) {
       if (e2 instanceof ApiError && e2.code === "UNAUTHENTICATED") {
-        router.push("/signin?next=/sell");
+        router.push(edit ? `/signin?next=/items/${edit.itemId}/edit` : "/signin?next=/sell");
         return;
       }
       if (e2 instanceof ApiError && e2.details) setErrors(e2.details as FieldErrors);
@@ -158,7 +167,7 @@ export function SellForm({ categories, areas, defaultAreaId }: { categories: Cat
         </select>
       </Field>
 
-      <button className="btn btn-primary btn-lg" type="submit" disabled={busy || !hydrated} aria-busy={busy || undefined}>{t("sell.publish")}</button>
+      <button className="btn btn-primary btn-lg" type="submit" disabled={busy || !hydrated} aria-busy={busy || undefined}>{edit ? t("sell.fix_submit") : t("sell.publish")}</button>
     </form>
   );
 }

@@ -42,6 +42,7 @@ export function feesFromSettings(rows: { key: string; value: unknown }[]): FeeCo
       pendingTtlMs: num("offer_pending_hours", FEES.offers.pendingTtlMs / 3_600_000) * 3_600_000,
       acceptedTtlMs: num("offer_accepted_hours", FEES.offers.acceptedTtlMs / 3_600_000) * 3_600_000,
     },
+    hiddenFixMs: num("hidden_fix_hours", FEES.hiddenFixMs / 3_600_000) * 3_600_000,
   };
 }
 
