@@ -138,6 +138,8 @@ export interface ItemDetail extends ItemCard {
   photos: string[];
   condition: Condition;
   categoryName: string;
+  /** Noms de la catégorie dans les autres langues (repli : `categoryName`). */
+  categoryNames?: Category["names"];
   seller: PublicProfile;
   sellerId: string;
 }
