@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Icon } from "../icons";
+import { useI18n } from "@/i18n/client";
 
 // Invitation à installer l'application : discrète, refermable, jamais bloquante.
 // Rien ne dépend du navigateur au premier rendu (le serveur et le client rendent « rien ») : l'état n'est lu qu'après l'hydratation.
@@ -35,6 +36,7 @@ const isStandalone = () =>
 const isIos = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.userAgent.includes("Macintosh") && navigator.maxTouchPoints > 1);
 
 export function InstallBanner() {
+  const { t } = useI18n();
   const [mode, setMode] = useState<"hidden" | "prompt" | "ios">("hidden");
   const [deferred, setDeferred] = useState<InstallPromptEvent | null>(null);
 
@@ -74,24 +76,22 @@ export function InstallBanner() {
   };
 
   return (
-    <section className="banner info install-banner" aria-label="Installer l'application">
+    <section className="banner info install-banner" aria-label={t("misc_k.install_aria")}>
       <Icon name="info" />
       <div style={{ flex: 1, minWidth: 0 }}>
-        <strong>Installe l&apos;appli sur ton téléphone</strong>
+        <strong>{t("misc_k.install_title")}</strong>
         {mode === "prompt" ? (
-          <span>Elle s&apos;ouvre en un geste et charge plus vite, même quand le réseau est lent.</span>
+          <span>{t("misc_k.install_prompt_body")}</span>
         ) : (
-          <span>
-            Touche le bouton Partager de ton navigateur, puis « Ajouter à l&apos;écran d&apos;accueil » : elle s&apos;ouvrira comme une appli.
-          </span>
+          <span>{t("misc_k.install_ios_body")}</span>
         )}
         {mode === "prompt" && (
           <button type="button" className="btn btn-primary btn-sm" onClick={install} style={{ marginTop: "var(--space-8)" }}>
-            Installer
+            {t("misc_k.install_button")}
           </button>
         )}
       </div>
-      <button type="button" className="iconbtn" onClick={close} aria-label="Fermer l'invitation à installer l'application">
+      <button type="button" className="iconbtn" onClick={close} aria-label={t("misc_k.install_close")}>
         <Icon name="x" />
       </button>
     </section>

@@ -3,8 +3,10 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "./api";
+import { useI18n } from "@/i18n/client";
 
 export function LogoutButton() {
+  const { t } = useI18n();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   return (
@@ -22,7 +24,7 @@ export function LogoutButton() {
         }
       }}
     >
-      Me déconnecter
+      {t("account.logout")}
     </button>
   );
 }
