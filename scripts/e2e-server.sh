@@ -47,7 +47,7 @@ else
 fi
 
 LOG="/tmp/e2e-server-$PORT.log"; PIDF="/tmp/e2e-server-$PORT.pid"
-(setsid nohup npx next dev -p "$PORT" > "$LOG" 2>&1 & echo $! > "$PIDF"); SERVER_PID="$(cat "$PIDF")"
+(NODE_OPTIONS="${NODE_OPTIONS:-} --require=$PWD/scripts/e2e-keepalive.cjs" setsid nohup npx next dev -p "$PORT" > "$LOG" 2>&1 & echo $! > "$PIDF"); SERVER_PID="$(cat "$PIDF")"
 for i in $(seq 1 90); do curl -s -o /dev/null -w "%{http_code}" "http://localhost:$PORT/api/health" 2>/dev/null | grep -q 200 && break; sleep 1; done
 # préchauffage : le mode dev compile à la demande, la première requête de chaque route est lente
 for p in / /search /signin /sell /wallet /me /orders/x /items/x /members/x /inbox /api/v1/categories /api/v1/areas; do curl -s -o /dev/null "http://localhost:$PORT$p"; done; sleep 2
