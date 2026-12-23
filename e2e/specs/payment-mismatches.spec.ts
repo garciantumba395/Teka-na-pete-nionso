@@ -67,6 +67,59 @@ test.describe("Écarts de paiement (assistance)", () => {
     expect(await balance()).toBe(before);
   });
 
+  test("PM-H3 retrait de 100 $ : une personne propose, ne peut pas confirmer ; une autre refuse, puis confirme", async ({ makeActor }) => {
+    const seller = await makeActor("Vendeuse double");
+    const buyer = await makeActor("Acheteur double");
+    const first = await makeActor("Assistance propose", staffPhone());
+    const second = await makeActor("Admin confirme", adminPhone());
+    const item = await apiListing(seller.request, { priceMinor: 15_000 });
+    await apiComplete(buyer.request, seller.request, item.id);
+    const balance = async () => (await (await seller.request.get("/api/v1/wallet")).json()).wallet.balances[0].availableMinor as number;
+    const before = await balance();
+    const p = await seller.request.post("/api/v1/payouts", { data: { amountMinor: 10_000, currency: "USD", method: "mpesa", msisdn: WRONG, idempotencyKey: `double-${Date.now()}` } });
+    const payoutId = (await p.json()).payout.id as string;
+    const blocked = await balance();
+    type M = { id: string; targetId: string };
+    let id = "";
+    await expect.poll(async () => { id = ((await (await first.request.get("/api/v1/staff/payment-mismatches")).json()).open as M[]).find((m) => m.targetId === payoutId)?.id ?? ""; return id; }, { timeout: 10_000 }).not.toBe("");
+    const card = (a: typeof first) => a.page.locator(`[data-testid="mismatch"][data-target-id="${payoutId}"]`);
+    const graves = async (a: typeof first) => (await scan(a.page)).filter((i) => i.impact === "serious" || i.impact === "critical");
+    const propose = async (note: string) => {
+      await open(first.page, "/staff/payment-mismatches");
+      await card(first).getByRole("radio", { name: /Retrait non versé/ }).check();
+      await card(first).getByLabel("Ce que tu as vérifié").fill(note);
+      await card(first).getByRole("button", { name: "Proposer la décision" }).click();
+      await card(first).getByRole("button", { name: "Oui, proposer" }).click();
+      await expect(card(first)).toContainText("une autre personne de l'assistance doit la confirmer");
+    };
+
+    await propose("Rien versé, dossier 12");
+    await expect(card(first).getByRole("button", { name: "Confirmer la décision" })).toHaveCount(0);
+    expect((await first.request.post(`/api/v1/staff/payment-mismatches/${id}/review`, { data: { action: "confirm", outcome: "payout_failed" } })).status()).toBe(409);
+    expect(await balance()).toBe(blocked);
+    expect(await graves(first)).toEqual([]);
+
+    await open(second.page, "/staff/payment-mismatches");
+    await expect(card(second)).toContainText("Rien versé, dossier 12");
+    await card(second).getByRole("button", { name: "Refuser" }).click();
+    await card(second).getByRole("button", { name: "Envoyer le refus" }).click();
+    await expect(card(second).getByRole("alert")).toBeVisible();
+    await card(second).getByLabel("Motif").fill("Joindre le relevé");
+    expect(await graves(second)).toEqual([]);
+    await card(second).getByRole("button", { name: "Envoyer le refus" }).click();
+    await expect(card(second)).toContainText(/refusée ou retirée par .* : Joindre le relevé/);
+    expect(await balance()).toBe(blocked);
+
+    await propose("Relevé joint, dossier 12");
+    await open(second.page, "/staff/payment-mismatches");
+    await card(second).getByRole("button", { name: "Confirmer la décision" }).click();
+    expect(await graves(second)).toEqual([]);
+    await card(second).getByRole("button", { name: "Oui, confirmer" }).click();
+    await expect(card(second)).toHaveCount(0);
+    await expect(second.page.locator(`[data-testid="mismatch-closed"][data-target-id="${payoutId}"]`)).toContainText("Proposé par");
+    expect(await balance()).toBe(before);
+  });
+
   test("PM-N1 membre et modération : page et API introuvables ; saisie invalide refusée", async ({ makeActor }) => {
     const member = await makeActor("Membre curieux");
     const mod = await makeActor("Modération écart", moderatorPhone());
@@ -81,6 +134,8 @@ test.describe("Écarts de paiement (assistance)", () => {
     await open(mod.page, "/staff");
     await expect(mod.page.getByRole("link", { name: /Écarts de paiement/ })).toHaveCount(0);
     expect((await staff.request.post(`${url}/${none}/resolve`, { data: { outcome: "refunded", note: "ab" } })).status()).toBe(422);
+    expect((await member.request.post(`${url}/${none}/review`, { data: { action: "reject", note: "Tentative" } })).status()).toBe(404);
+    expect((await staff.request.post(`${url}/${none}/review`, { data: { action: "confirm" } })).status()).toBe(422);
     expect((await staff.request.post(`${url}/${none}/resolve`, { data: { outcome: "autre", note: "Une note" } })).status()).toBe(422);
     expect((await staff.request.post(`${url}/${none}/resolve`, { data: { outcome: "refunded", note: "Une note" } })).status()).toBe(404);
   });

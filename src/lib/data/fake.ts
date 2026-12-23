@@ -30,7 +30,7 @@ import type { DataLayer } from "./types";
 import { cleanFollowValue, followKey, followLimitError, FOLLOW_MAX, FOR_YOU_MAX, priceSortKey, type FollowKind } from "../discovery";
 import { USD_CDF_PLACEHOLDER } from "../money";
 import { cleanLine } from "../text";
-import { allowedOutcomes, checkMismatchDecision, MISMATCH_CLOSED_LIMIT, type MismatchKind, type PaymentMismatch } from "../mismatch";
+import { allowedOutcomes, checkMismatchConfirm, checkMismatchDecision, checkMismatchNote, MISMATCH_CLOSED_LIMIT, needsSecondApproval, noProposal, proposalPending, type MismatchKind, type MismatchOutcome, type PaymentMismatch } from "../mismatch";
 import { seedAreas, seedCategories, seedItems, seedUsers } from "./seed";
 
 export interface FakeOptions {
@@ -247,6 +247,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
     id: string; kind: MismatchKind; targetId: string; providerRef: string; expectedMinor: number; expectedCurrency: Currency;
     receivedMinor: number | null; receivedCurrency: Currency | null; occurrences: number; createdAt: number;
     resolvedAt: number | null; resolvedBy: string | null; outcome: PaymentMismatch["outcome"]; note: string | null;
+    proposal: { outcome: MismatchOutcome; note: string; at: number; by: string } | null; rejection: { note: string; by: string } | null;
   }
   const mismatches: MismatchRec[] = [];
   function traceMismatch(kind: MismatchKind, target: { id: string; amountMinor: number; currency: Currency }, ev: ProviderEvent) {
@@ -255,10 +256,31 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
     if (open) Object.assign(open, received, { occurrences: open.occurrences + 1 });
     else mismatches.push({
       id: randomUUID(), kind, targetId: target.id, providerRef: ev.providerRef, expectedMinor: target.amountMinor, expectedCurrency: target.currency, ...received,
-      occurrences: 1, createdAt: now(), resolvedAt: null, resolvedBy: null, outcome: null, note: null,
+      occurrences: 1, createdAt: now(), resolvedAt: null, resolvedBy: null, outcome: null, note: null, proposal: null, rejection: null,
     });
   }
-  function mismatchView(m: MismatchRec): PaymentMismatch {
+  function openMismatch(staffId: string, id: string): { m: MismatchRec; status: string } {
+    requireRole(staffId, ["support", "admin"]);
+    const m = mismatches.find((x) => x.id === id);
+    if (!m) throw notFound("Écart");
+    if (m.resolvedAt !== null) throw new AppError("INVALID_STATE", "Cet écart est déjà traité.", 409);
+    return { m, status: (m.kind === "payment" ? payments : payouts).get(m.targetId)!.status };
+  }
+  function settleMismatch(m: MismatchRec, staffId: string, outcome: MismatchOutcome, note: string) {
+    const payout = m.kind === "payout" ? payouts.get(m.targetId)! : null;
+    const at = now();
+    if (payout && outcome === "payout_paid") {
+      payout.status = "paid";
+      payout.paidAt = at;
+      post(payoutPaidEntries(ctx("payout", payout.id, payout.currency), { userId: payout.userId, amountMinor: payout.amountMinor }));
+    } else if (payout && outcome === "payout_failed") {
+      payout.status = "failed";
+      payout.failureCode = "AMOUNT_MISMATCH";
+      post(payoutFailedEntries(ctx("payout", payout.id, payout.currency), { userId: payout.userId, amountMinor: payout.amountMinor, feeMinor: payout.feeMinor }));
+    }
+    Object.assign(m, { outcome, note, resolvedAt: at, resolvedBy: staffId });
+  }
+  function mismatchView(m: MismatchRec, staffId: string): PaymentMismatch {
     const pay = m.kind === "payment" ? payments.get(m.targetId)! : null;
     const target = pay ?? payouts.get(m.targetId)!;
     const order = pay ? orders.get(pay.orderId)! : null;
@@ -268,6 +290,10 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       expectedMinor: m.expectedMinor, expectedCurrency: m.expectedCurrency, receivedMinor: m.receivedMinor, receivedCurrency: m.receivedCurrency,
       occurrences: m.occurrences, createdAt: m.createdAt, outcomes: m.resolvedAt === null ? allowedOutcomes(m.kind, target.status) : [],
       resolvedAt: m.resolvedAt, resolvedByName: m.resolvedBy ? profileOf(m.resolvedBy).displayName : null, outcome: m.outcome, note: m.note,
+      needsSecond: m.resolvedAt === null && needsSecondApproval(m.kind, target.status, m.expectedMinor, m.expectedCurrency, FEES.mismatchReviewUsdMinor),
+      proposal: m.proposal && (m.resolvedAt !== null || allowedOutcomes(m.kind, target.status).includes(m.proposal.outcome))
+        ? { outcome: m.proposal.outcome, note: m.proposal.note, at: m.proposal.at, byName: profileOf(m.proposal.by).displayName, mine: m.proposal.by === staffId } : null,
+      rejection: m.rejection && m.resolvedAt === null ? { note: m.rejection.note, byName: profileOf(m.rejection.by).displayName } : null,
     };
   }
 
@@ -1803,30 +1829,35 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
     async listPaymentMismatches(staffId) {
       requireRole(staffId, ["support", "admin"]);
       return {
-        open: mismatches.filter((m) => m.resolvedAt === null).sort((a, b) => a.createdAt - b.createdAt).map(mismatchView),
-        closed: mismatches.filter((m) => m.resolvedAt !== null).sort((a, b) => b.resolvedAt! - a.resolvedAt!).slice(0, MISMATCH_CLOSED_LIMIT).map(mismatchView),
+        open: mismatches.filter((m) => m.resolvedAt === null).sort((a, b) => a.createdAt - b.createdAt).map((m) => mismatchView(m, staffId)),
+        closed: mismatches.filter((m) => m.resolvedAt !== null).sort((a, b) => b.resolvedAt! - a.resolvedAt!).slice(0, MISMATCH_CLOSED_LIMIT).map((m) => mismatchView(m, staffId)),
+        reviewFromUsdMinor: FEES.mismatchReviewUsdMinor,
       };
     },
     async resolvePaymentMismatch(staffId, mismatchId, { outcome, note }) {
-      requireRole(staffId, ["support", "admin"]);
-      const m = mismatches.find((x) => x.id === mismatchId);
-      if (!m) throw notFound("Écart");
-      if (m.resolvedAt !== null) throw new AppError("INVALID_STATE", "Cet écart est déjà traité.", 409);
-      const status = (m.kind === "payment" ? payments : payouts).get(m.targetId)!.status;
+      const { m, status } = openMismatch(staffId, mismatchId);
       const why = checkMismatchDecision(m.kind, status, outcome, note);
-      const payout = m.kind === "payout" ? payouts.get(m.targetId)! : null;
-      const at = now();
-      if (payout && outcome === "payout_paid") {
-        payout.status = "paid";
-        payout.paidAt = at;
-        post(payoutPaidEntries(ctx("payout", payout.id, payout.currency), { userId: payout.userId, amountMinor: payout.amountMinor }));
-      } else if (payout && outcome === "payout_failed") {
-        payout.status = "failed";
-        payout.failureCode = "AMOUNT_MISMATCH";
-        post(payoutFailedEntries(ctx("payout", payout.id, payout.currency), { userId: payout.userId, amountMinor: payout.amountMinor, feeMinor: payout.feeMinor }));
+      if (!needsSecondApproval(m.kind, status, m.expectedMinor, m.expectedCurrency, FEES.mismatchReviewUsdMinor)) {
+        m.proposal = null;
+        settleMismatch(m, staffId, outcome, why);
+      } else {
+        if (m.proposal) throw proposalPending();
+        m.proposal = { outcome, note: why, at: now(), by: staffId };
+        m.rejection = null;
       }
-      Object.assign(m, { outcome, note: why, resolvedAt: at, resolvedBy: staffId });
-      return mismatchView(m);
+      return mismatchView(m, staffId);
+    },
+    async reviewPaymentMismatch(staffId, mismatchId, review) {
+      const { m, status } = openMismatch(staffId, mismatchId);
+      if (!m.proposal) throw noProposal();
+      if (review.action === "confirm") {
+        checkMismatchConfirm(m.kind, status, m.proposal, staffId, review.outcome);
+        settleMismatch(m, staffId, m.proposal.outcome, m.proposal.note);
+      } else {
+        m.rejection = { note: checkMismatchNote(review.note), by: staffId };
+        m.proposal = null;
+      }
+      return mismatchView(m, staffId);
     },
 
     // ---- agent C : notifications

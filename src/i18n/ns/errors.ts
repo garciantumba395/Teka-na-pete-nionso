@@ -141,6 +141,10 @@ export default defineNamespace({
     nf_mismatch: "Écart introuvable.",
     mismatch_handled: "Cet écart est déjà traité.",
     mismatch_not_possible: "Cette décision n'est pas possible dans l'état actuel de l'opération.",
+    mismatch_second: "Une autre personne de l'assistance doit confirmer cette décision.",
+    mismatch_changed: "La proposition a changé. Recharge la page.",
+    mismatch_no_proposal: "Aucune décision n'attend de confirmation.",
+    mismatch_pending: "Une décision attend déjà d'être confirmée.",
   },
   en: {
     internal: "Something went wrong. Try again in a moment.",
@@ -277,6 +281,10 @@ export default defineNamespace({
     nf_mismatch: "Mismatch not found.",
     mismatch_handled: "This mismatch has already been handled.",
     mismatch_not_possible: "This decision is not possible in the operation's current state.",
+    mismatch_second: "Another support member must confirm this decision.",
+    mismatch_changed: "The proposal has changed. Reload the page.",
+    mismatch_no_proposal: "No decision is waiting for confirmation.",
+    mismatch_pending: "A decision is already waiting for confirmation.",
   },
   ln: {
     internal: "Likambo ebimi. Meka lisusu sima na mwa ntango.",
@@ -417,5 +425,9 @@ export default defineNamespace({
     nf_mismatch: "Tofauti haikupatikana.",
     mismatch_handled: "Tofauti hii tayari imeshughulikiwa.",
     mismatch_not_possible: "Uamuzi huu hauwezekani kwa hali ya sasa ya muamala.",
+    mismatch_second: "Mtu mwingine wa msaada lazima athibitishe uamuzi huu.",
+    mismatch_changed: "Pendekezo limebadilika. Pakia ukurasa upya.",
+    mismatch_no_proposal: "Hakuna uamuzi unaosubiri kuthibitishwa.",
+    mismatch_pending: "Tayari kuna uamuzi unaosubiri kuthibitishwa.",
   },
 });

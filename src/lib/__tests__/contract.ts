@@ -339,6 +339,7 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
 
     describe("écarts de montant annoncés par le fournisseur", () => {
       const STAFF = S("user-support-1");
+      const OTHER = S("user-admin-1");
       const NOTE = "Vérifié chez le fournisseur, dossier 42";
       const usd = async (id: string) => (await data.getWallet(id)).balances.find((b) => b.currency === "USD")!.availableMinor;
       async function wrongPayment() {
@@ -348,11 +349,11 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
         await data.startPayment(o.id, buyer.id, { method: "mpesa", msisdn: "0821009099", idempotencyKey: "ecart-1" });
         return { buyer, item, o };
       }
-      async function wrongPayout() {
+      async function wrongPayout(amountMinor = 9_999) { // juste sous le seuil de double validation
         const { order, seller } = await paidOrder("Acheteur Retrait", "+243821000082", 20_000);
         await data.confirmDelivery(order.id, seller.id, deriveHandoverCode(order.id));
         const before = await usd(seller.id);
-        const p = await data.requestPayout(seller.id, { currency: "USD", method: "mpesa", msisdn: "0810009099", amountMinor: 10_000, idempotencyKey: "ecart-r" });
+        const p = await data.requestPayout(seller.id, { currency: "USD", method: "mpesa", msisdn: "0810009099", amountMinor, idempotencyKey: "ecart-r" });
         const [ev] = await env.pendingEvents();
         await env.flush();
         expect((await data.listPayouts(seller.id))[0].status).toBe("processing");
@@ -361,7 +362,7 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
 
       it("paiement : listé avec attendu et annoncé, puis clos une seule fois, sans écriture au grand livre", async () => {
         const { buyer, item, o } = await wrongPayment();
-        expect(await data.listPaymentMismatches(STAFF)).toEqual({ open: [], closed: [] });
+        expect(await data.listPaymentMismatches(STAFF)).toMatchObject({ open: [], closed: [], reviewFromUsdMinor: 10_000 });
         await env.flush();
         const { open } = await data.listPaymentMismatches(STAFF);
         expect(open).toHaveLength(1);
@@ -400,13 +401,13 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
       it("retrait versé : soldé, grand livre équilibré, une confirmation tardive ne compte pas deux fois", async () => {
         const { seller, before, p, ev } = await wrongPayout();
         const [m] = (await data.listPaymentMismatches(STAFF)).open;
-        expect(m).toMatchObject({ kind: "payout", targetId: p.id, memberName: seller.displayName, orderId: null, itemTitle: null, expectedMinor: 10_000, receivedMinor: 9_900, outcomes: ["payout_paid", "payout_failed"] });
+        expect(m).toMatchObject({ kind: "payout", targetId: p.id, memberName: seller.displayName, orderId: null, itemTitle: null, expectedMinor: 9_999, receivedMinor: 9_899, outcomes: ["payout_paid", "payout_failed"], needsSecond: false, proposal: null, rejection: null });
         await data.resolvePaymentMismatch(STAFF, m.id, { outcome: "payout_paid", note: NOTE });
         expect((await data.listPayouts(seller.id))[0]).toMatchObject({ status: "paid", paidAt: env.now() });
         const n = (await env.ledger()).length;
-        await data.handleProviderEvent({ ...ev, eventId: "tardif", amountMinor: 10_000 });
+        await data.handleProviderEvent({ ...ev, eventId: "tardif", amountMinor: 9_999 });
         expect((await env.ledger()).length).toBe(n);
-        expect(await usd(seller.id)).toBe(before - 10_000 - p.feeMinor);
+        expect(await usd(seller.id)).toBe(before - 9_999 - p.feeMinor);
         expect(await ledgerSum("USD")).toBe(0);
       });
       it("retrait non versé : montant et frais rendus au membre", async () => {
@@ -417,6 +418,54 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
         expect(await usd(seller.id)).toBe(before);
         expect(await ledgerSum("USD")).toBe(0);
       });
+      it("retrait à partir de 100 $ : une personne propose, rien ne bouge ; une AUTRE confirme et l'argent revient", async () => {
+        const { seller, before } = await wrongPayout(10_000);
+        const [m] = (await data.listPaymentMismatches(STAFF)).open;
+        expect(m.needsSecond).toBe(true);
+        const n = (await env.ledger()).length;
+        const p = await data.resolvePaymentMismatch(STAFF, m.id, { outcome: "payout_failed", note: NOTE });
+        expect(p).toMatchObject({ resolvedAt: null, outcome: null, proposal: { outcome: "payout_failed", note: NOTE, at: env.now(), byName: "Assistance 1", mine: true } });
+        expect((await env.ledger()).length).toBe(n);
+        expect((await data.listPayouts(seller.id))[0].status).toBe("processing");
+        // ni son auteur, ni une seconde proposition, ni une confirmation d'autre chose que ce qui est affiché
+        expect(code(await rejects(data.reviewPaymentMismatch(STAFF, m.id, { action: "confirm", outcome: "payout_failed" })))).toBe("SECOND_PERSON_REQUIRED");
+        expect(code(await rejects(data.resolvePaymentMismatch(OTHER, m.id, { outcome: "payout_paid", note: NOTE })))).toBe("INVALID_STATE");
+        expect(code(await rejects(data.reviewPaymentMismatch(OTHER, m.id, { action: "confirm", outcome: "payout_paid" })))).toBe("INVALID_STATE");
+        expect((await env.ledger()).length).toBe(n);
+        expect((await data.listPaymentMismatches(OTHER)).open[0].proposal?.mine).toBe(false);
+        env.advance(60_000);
+        const done = await data.reviewPaymentMismatch(OTHER, m.id, { action: "confirm", outcome: "payout_failed" });
+        expect(done).toMatchObject({ outcome: "payout_failed", note: NOTE, resolvedAt: env.now(), resolvedByName: "Administration 1", needsSecond: false, proposal: { byName: "Assistance 1" } });
+        expect((await data.listPayouts(seller.id))[0].status).toBe("failed");
+        expect(await usd(seller.id)).toBe(before);
+        expect(await ledgerSum("USD")).toBe(0);
+        expect(code(await rejects(data.reviewPaymentMismatch(OTHER, m.id, { action: "confirm", outcome: "payout_failed" })))).toBe("INVALID_STATE");
+      });
+      it("proposition refusée ou retirée : motif obligatoire et affiché, puis nouvelle proposition possible", async () => {
+        const { seller } = await wrongPayout(10_000);
+        const id = (await data.listPaymentMismatches(STAFF)).open[0].id;
+        expect(code(await rejects(data.reviewPaymentMismatch(OTHER, id, { action: "reject", note: NOTE })))).toBe("INVALID_STATE");
+        await data.resolvePaymentMismatch(STAFF, id, { outcome: "payout_failed", note: NOTE });
+        expect(code(await rejects(data.reviewPaymentMismatch(OTHER, id, { action: "reject", note: "non" })))).toBe("VALIDATION");
+        expect(await data.reviewPaymentMismatch(OTHER, id, { action: "reject", note: "Le relevé montre un versement" })).toMatchObject({ proposal: null, rejection: { note: "Le relevé montre un versement", byName: "Administration 1" } });
+        expect(await data.resolvePaymentMismatch(OTHER, id, { outcome: "payout_paid", note: NOTE })).toMatchObject({ rejection: null, proposal: { byName: "Administration 1" } });
+        await data.reviewPaymentMismatch(OTHER, id, { action: "reject", note: "Je me suis trompé" }); // retrait par son auteur
+        await data.resolvePaymentMismatch(OTHER, id, { outcome: "payout_paid", note: NOTE });
+        await data.reviewPaymentMismatch(STAFF, id, { action: "confirm", outcome: "payout_paid" });
+        expect((await data.listPayouts(seller.id))[0].status).toBe("paid");
+        expect(await ledgerSum("USD")).toBe(0);
+      });
+      it("retrait réglé par le fournisseur pendant l'attente : la proposition tombe, une seule personne clôt « réglé depuis »", async () => {
+        const { ev } = await wrongPayout(10_000);
+        const id = (await data.listPaymentMismatches(STAFF)).open[0].id;
+        await data.resolvePaymentMismatch(STAFF, id, { outcome: "payout_failed", note: NOTE });
+        await data.handleProviderEvent({ ...ev, eventId: "bon", amountMinor: 10_000 });
+        const n = (await env.ledger()).length;
+        expect((await data.listPaymentMismatches(STAFF)).open[0]).toMatchObject({ outcomes: ["already_settled"], needsSecond: false, proposal: null });
+        expect(code(await rejects(data.reviewPaymentMismatch(OTHER, id, { action: "confirm", outcome: "payout_failed" })))).toBe("INVALID_STATE");
+        expect(await data.resolvePaymentMismatch(STAFF, id, { outcome: "already_settled", note: NOTE })).toMatchObject({ outcome: "already_settled", proposal: null });
+        expect((await env.ledger()).length).toBe(n);
+      });
       it("accès et saisie : membre et modération refusés, justification obligatoire, décision de l'autre type refusée", async () => {
         const { buyer } = await wrongPayment();
         await env.flush();
@@ -425,6 +474,7 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
         for (const id of [buyer.id, S("user-moderator-1")]) {
           expect(code(await rejects(data.listPaymentMismatches(id)))).toBe("NOT_FOUND");
           expect(code(await rejects(data.resolvePaymentMismatch(id, m.id, ok)))).toBe("NOT_FOUND");
+          expect(code(await rejects(data.reviewPaymentMismatch(id, m.id, { action: "reject", note: NOTE })))).toBe("NOT_FOUND");
         }
         for (const note of ["", "  ab  ", "x".repeat(501)]) expect(code(await rejects(data.resolvePaymentMismatch(STAFF, m.id, { ...ok, note })))).toBe("VALIDATION");
         expect(code(await rejects(data.resolvePaymentMismatch(STAFF, m.id, { ...ok, outcome: "payout_failed" })))).toBe("INVALID_STATE");

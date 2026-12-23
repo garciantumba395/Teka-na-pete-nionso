@@ -1,5 +1,5 @@
 import type { CourierFeeMode } from "../fees";
-import type { MismatchOutcome, PaymentMismatch } from "../mismatch";
+import type { MismatchOutcome, MismatchReview, PaymentMismatch } from "../mismatch";
 import type {
   Area,
   CourierDue,
@@ -200,9 +200,11 @@ export interface DataLayer {
 
   // Écarts de montant annoncés par le fournisseur (support, admin)
   /** Écarts à traiter (les plus anciens d'abord) et dernières décisions. */
-  listPaymentMismatches(staffId: string): Promise<{ open: PaymentMismatch[]; closed: PaymentMismatch[] }>;
-  /** Clôt un écart une seule fois, avec justification. Sur un retrait bloqué, solde le retrait ou rend l'argent au membre. */
+  listPaymentMismatches(staffId: string): Promise<{ open: PaymentMismatch[]; closed: PaymentMismatch[]; reviewFromUsdMinor: number }>;
+  /** Clôt un écart une seule fois, avec justification. Sur un retrait bloqué, solde le retrait ou rend l'argent au membre ; à partir du seuil, enregistre seulement une proposition. */
   resolvePaymentMismatch(staffId: string, mismatchId: string, input: { outcome: MismatchOutcome; note: string }): Promise<PaymentMismatch>;
+  /** Seconde personne : confirme la proposition (l'argent bouge à ce moment) ou la refuse. Son auteur peut la retirer, jamais la confirmer. */
+  reviewPaymentMismatch(staffId: string, mismatchId: string, review: MismatchReview): Promise<PaymentMismatch>;
 
   // ---- agent G : frais de livraison par coursier
   /** Mode courant : `seller` (le vendeur règle le coursier) ou `platform` (la plateforme règle). */

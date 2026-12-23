@@ -43,6 +43,7 @@ export function feesFromSettings(rows: { key: string; value: unknown }[]): FeeCo
       acceptedTtlMs: num("offer_accepted_hours", FEES.offers.acceptedTtlMs / 3_600_000) * 3_600_000,
     },
     hiddenFixMs: num("hidden_fix_hours", FEES.hiddenFixMs / 3_600_000) * 3_600_000,
+    mismatchReviewUsdMinor: num("mismatch_review_usd_minor", FEES.mismatchReviewUsdMinor),
   };
 }
 

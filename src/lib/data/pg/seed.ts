@@ -41,6 +41,7 @@ export async function seedReference(pool: Pool): Promise<void> {
     offer_pending_hours: FEES.offers.pendingTtlMs / 3_600_000,
     offer_accepted_hours: FEES.offers.acceptedTtlMs / 3_600_000,
     hidden_fix_hours: FEES.hiddenFixMs / 3_600_000,
+    mismatch_review_usd_minor: FEES.mismatchReviewUsdMinor,
     shipping_grid: { ...FEES.shippingGrid, _placeholder: true },
   };
   for (const [key, value] of Object.entries(settings)) {

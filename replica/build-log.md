@@ -201,3 +201,11 @@ Même méthode que la tranche 3 : copies de travail isolées, un brief commun (`
 - Décision unique (409 ensuite), justification de 5 à 500 caractères, auteur et date conservés. Même ordre de verrous que le webhook.
 - **Fournisseur factice** : un numéro finissant par `9099` annonce 1 unité de moins, pour essayer l'écran.
 - Textes en français, anglais et swahili (non relu) ; le lingala se replie sur le français.
+
+### Double validation des retraits bloqués (2026-12-23)
+
+- À partir de **100 $** (ou l'équivalent en francs), une personne propose la clôture et une **autre** la confirme. L'argent ne bouge qu'à la confirmation.
+- L'auteur ne peut que retirer sa proposition. Refus et retrait demandent un motif, affiché sur l'écart.
+- Si le fournisseur règle le retrait pendant l'attente, la proposition tombe et l'écart se clôt en « réglé depuis ».
+- **Migration 0017** : colonnes de proposition, et contrainte de base qui interdit la même personne aux deux étapes. API : `POST …/{id}/review`.
+- Seuil modifiable sans redéployer : `settings.mismatch_review_usd_minor`. Il faut au moins deux comptes support ou administration.

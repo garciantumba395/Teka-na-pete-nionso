@@ -1,3 +1,4 @@
+import { toUsdMinor } from "./money";
 import { AppError, type Currency, type PaymentMethod } from "./types";
 
 // Écarts de montant annoncés par le fournisseur de paiement : règles partagées par les deux couches de données et l'écran.
@@ -39,17 +40,45 @@ export interface PaymentMismatch {
   resolvedByName: string | null;
   outcome: MismatchOutcome | null;
   note: string | null;
+  /** Vrai si la décision doit être proposée par une personne puis confirmée par une autre (retrait à partir du seuil). */
+  needsSecond: boolean;
+  /** Décision en attente de confirmation, ou (écart clos) proposition qui a été confirmée. */
+  proposal: { outcome: MismatchOutcome; note: string; at: number; byName: string; mine: boolean } | null;
+  /** Dernier refus d'une proposition, tant qu'aucune autre n'a été faite. */
+  rejection: { note: string; byName: string } | null;
 }
+
+/** Réponse à une proposition. `outcome` : décision affichée à l'écran, pour ne jamais confirmer une autre proposition que celle qui a été lue. */
+export type MismatchReview = { action: "confirm"; outcome: MismatchOutcome } | { action: "reject"; note: string };
+
+export function needsSecondApproval(kind: MismatchKind, targetStatus: string, amountMinor: number, currency: Currency, thresholdUsdMinor: number): boolean {
+  return kind === "payout" && allowedOutcomes(kind, targetStatus).includes("payout_paid") && toUsdMinor(amountMinor, currency) >= thresholdUsdMinor;
+}
+
+/** Contrôles communs avant de confirmer ; le verrou est pris par la couche de données. */
+export function checkMismatchConfirm(kind: MismatchKind, targetStatus: string, p: { outcome: MismatchOutcome; by: string | null }, staffId: string, seen: MismatchOutcome): void {
+  if (p.by === staffId) throw new AppError("SECOND_PERSON_REQUIRED", "Une autre personne de l'assistance doit confirmer cette décision.", 409);
+  if (p.outcome !== seen) throw new AppError("INVALID_STATE", "La proposition a changé. Recharge la page.", 409);
+  if (!allowedOutcomes(kind, targetStatus).includes(p.outcome)) throw notPossible();
+}
+export const noProposal = () => new AppError("INVALID_STATE", "Aucune décision n'attend de confirmation.", 409);
+export const proposalPending = () => new AppError("INVALID_STATE", "Une décision attend déjà d'être confirmée.", 409);
+const notPossible = () => new AppError("INVALID_STATE", "Cette décision n'est pas possible dans l'état actuel de l'opération.", 409);
 
 export function allowedOutcomes(kind: MismatchKind, targetStatus: string): MismatchOutcome[] {
   if (kind === "payment") return targetStatus === "succeeded" || targetStatus === "refunded" ? ["already_settled", "refunded", "nothing_received"] : ["refunded", "nothing_received"];
   return targetStatus === "paid" || targetStatus === "failed" ? ["already_settled"] : ["payout_paid", "payout_failed"];
 }
 
-/** Nettoie la justification et refuse une décision qui ne correspond plus à l'état de l'opération. */
-export function checkMismatchDecision(kind: MismatchKind, targetStatus: string, outcome: MismatchOutcome, note: string): string {
+/** Nettoie la justification. */
+export function checkMismatchNote(note: string): string {
   const clean = note.trim();
   if (clean.length < MISMATCH_NOTE_MIN || clean.length > MISMATCH_NOTE_MAX) throw new AppError("VALIDATION", "Indique ce que tu as vérifié (5 à 500 caractères).", 422, { note: "Indique ce que tu as vérifié (5 à 500 caractères)." });
-  if (!allowedOutcomes(kind, targetStatus).includes(outcome)) throw new AppError("INVALID_STATE", "Cette décision n'est pas possible dans l'état actuel de l'opération.", 409);
+  return clean;
+}
+/** Idem, et refuse une décision qui ne correspond plus à l'état de l'opération. */
+export function checkMismatchDecision(kind: MismatchKind, targetStatus: string, outcome: MismatchOutcome, note: string): string {
+  const clean = checkMismatchNote(note);
+  if (!allowedOutcomes(kind, targetStatus).includes(outcome)) throw notPossible();
   return clean;
 }

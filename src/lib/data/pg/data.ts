@@ -13,7 +13,7 @@ import {
 import { USD_CDF_PLACEHOLDER } from "../../money";
 import { cleanFollowValue, followKey, followLimitError, FOLLOW_MAX, FOR_YOU_MAX, type Follows } from "../../discovery";
 import { cleanLine } from "../../text";
-import { allowedOutcomes, checkMismatchDecision, MISMATCH_CLOSED_LIMIT, type MismatchKind, type PaymentMismatch } from "../../mismatch";
+import { allowedOutcomes, checkMismatchConfirm, checkMismatchDecision, checkMismatchNote, MISMATCH_CLOSED_LIMIT, needsSecondApproval, noProposal, proposalPending, type MismatchKind, type MismatchOutcome, type PaymentMismatch } from "../../mismatch";
 import { FakeMobileMoneyProvider } from "../../payments/fake-provider";
 import type { PaymentProvider } from "../../payments/provider";
 import { detectOffPlatform, MESSAGE_MAX } from "../../messaging";
@@ -79,21 +79,28 @@ const notFound = (what: string) => new AppError("NOT_FOUND", `${what} introuvabl
 /** Écart de montant avec l'opération, le membre concerné et l'article (paiement seulement). */
 const MISMATCH_SQL = `
   select m.*, p.order_id, coalesce(p.status::text, po.status::text) as target_status, coalesce(p.method::text, po.method::text) as method,
-         mb.display_name as member_name, rb.display_name as resolved_by_name,
+         mb.display_name as member_name, rb.display_name as resolved_by_name, pb.display_name as proposed_by_name, jb.display_name as rejected_by_name,
          (select i.title from order_items oi join items i on i.id = oi.item_id where oi.order_id = p.order_id order by i.id limit 1) as item_title
     from payment_mismatches m
     left join payments p on m.kind = 'payment' and p.id = m.target_id
     left join orders o on o.id = p.order_id
     left join payouts po on m.kind = 'payout' and po.id = m.target_id
     left join profiles mb on mb.id = coalesce(o.buyer_id, po.user_id)
-    left join profiles rb on rb.id = m.resolved_by`;
+    left join profiles rb on rb.id = m.resolved_by
+    left join profiles pb on pb.id = m.proposed_by
+    left join profiles jb on jb.id = m.rejected_by`;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const mismatchOf = (r: any): PaymentMismatch => ({
+const mismatchOf = (r: any, staffId: string, thresholdUsdMinor: number): PaymentMismatch => ({
   id: r.id, kind: r.kind, targetId: r.target_id, memberName: r.member_name ?? "Membre supprimé", orderId: r.order_id ?? null, itemTitle: r.item_title ?? null,
   method: r.method, providerRef: r.provider_ref, expectedMinor: Number(r.expected_minor), expectedCurrency: r.expected_currency,
   receivedMinor: r.received_minor === null ? null : Number(r.received_minor), receivedCurrency: r.received_currency,
   occurrences: r.occurrences, createdAt: r.created_at.getTime(), outcomes: r.resolved_at ? [] : allowedOutcomes(r.kind, r.target_status),
   resolvedAt: r.resolved_at?.getTime() ?? null, resolvedByName: r.resolved_by_name ?? null, outcome: r.outcome, note: r.note,
+  needsSecond: !r.resolved_at && needsSecondApproval(r.kind, r.target_status, Number(r.expected_minor), r.expected_currency, thresholdUsdMinor),
+  // Une proposition devenue impossible (retrait réglé entre-temps par le fournisseur) n'est plus à confirmer.
+  proposal: r.proposed_outcome && (r.resolved_at || allowedOutcomes(r.kind, r.target_status).includes(r.proposed_outcome))
+    ? { outcome: r.proposed_outcome, note: r.proposed_note, at: r.proposed_at.getTime(), byName: r.proposed_by_name ?? "Membre supprimé", mine: r.proposed_by === staffId } : null,
+  rejection: r.rejected_note && !r.resolved_at ? { note: r.rejected_note, byName: r.rejected_by_name ?? "Membre supprimé" } : null,
 });
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 const likeEscape = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
@@ -232,6 +239,40 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
     }
     const timer = setTimeout(() => void api.handleProviderEvent(ev).catch((e) => console.error("[pg] événement fournisseur", e)), delay);
     (timer as { unref?: () => void }).unref?.();
+  }
+
+  // ---- écarts de montant : verrous, effet sur l'argent et journal, communs à la décision directe et à la double validation
+  const auditMismatch = (c: Client, action: string, m: Row, staffId: string, meta: Row) =>
+    c.query(`insert into audit_log (actor_id, action, target_type, target_id, meta) values ($1, $2, $3, $4, $5)`, [staffId, action, m.kind, m.target_id, JSON.stringify({ mismatchId: m.id, ...meta })]);
+
+  async function withMismatch(staffId: string, mismatchId: string, run: (c: Client, m: Row, target: Row, thresholdUsdMinor: number) => Promise<unknown>): Promise<PaymentMismatch> {
+    await requireRole(pool, staffId, ["support", "admin"]);
+    if (!isUuid(mismatchId)) throw notFound("Écart");
+    const { mismatchReviewUsdMinor: limit } = await getFees();
+    return withTx(pool, async (c) => {
+      const ref = (await c.query(`select kind, target_id from payment_mismatches where id = $1`, [mismatchId])).rows[0];
+      if (!ref) throw notFound("Écart");
+      // Même ordre de verrous que handleProviderEvent (l'opération, puis l'écart) : pas d'interblocage avec un webhook simultané.
+      const target = (await c.query(`select * from ${ref.kind === "payment" ? "payments" : "payouts"} where id = $1 for update`, [ref.target_id])).rows[0];
+      const m = (await c.query(`select * from payment_mismatches where id = $1 for update`, [mismatchId])).rows[0];
+      if (!target || !m) throw notFound("Écart");
+      if (m.resolved_at) throw new AppError("INVALID_STATE", "Cet écart est déjà traité.", 409);
+      await run(c, m, target, limit);
+      return mismatchOf((await c.query(`${MISMATCH_SQL} where m.id = $1`, [mismatchId])).rows[0], staffId, limit);
+    });
+  }
+
+  async function settleMismatch(c: Client, m: Row, target: Row, staffId: string, outcome: MismatchOutcome, note: string) {
+    const at = ts(now());
+    if (outcome === "payout_paid") {
+      await c.query(`update payouts set status = 'paid', paid_at = $2 where id = $1`, [target.id, at]);
+      await post(c, payoutPaidEntries(ctx("payout", target.id, target.currency), { userId: target.user_id, amountMinor: target.amount_minor }));
+    } else if (outcome === "payout_failed") {
+      await c.query(`update payouts set status = 'failed', failure_code = 'AMOUNT_MISMATCH' where id = $1`, [target.id]);
+      await post(c, payoutFailedEntries(ctx("payout", target.id, target.currency), { userId: target.user_id, amountMinor: target.amount_minor, feeMinor: target.fee_minor }));
+    }
+    await c.query(`update payment_mismatches set outcome = $2, note = $3, resolved_at = $4, resolved_by = $5 where id = $1`, [m.id, outcome, note, at, staffId]);
+    await auditMismatch(c, "payment_mismatch_resolved", m, staffId, { outcome, note });
   }
 
   async function post(c: Client, entries: NewEntry[]) {
@@ -1683,32 +1724,33 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
         pool.query(`${MISMATCH_SQL} where m.resolved_at is null order by m.created_at, m.id limit 200`),
         pool.query(`${MISMATCH_SQL} where m.resolved_at is not null order by m.resolved_at desc, m.id limit ${MISMATCH_CLOSED_LIMIT}`),
       ]);
-      return { open: open.rows.map(mismatchOf), closed: closed.rows.map(mismatchOf) };
+      const { mismatchReviewUsdMinor: limit } = await getFees();
+      const view = (r: Row) => mismatchOf(r, staffId, limit);
+      return { open: open.rows.map(view), closed: closed.rows.map(view), reviewFromUsdMinor: limit };
     },
     async resolvePaymentMismatch(staffId, mismatchId, { outcome, note }) {
-      await requireRole(pool, staffId, ["support", "admin"]);
-      if (!isUuid(mismatchId)) throw notFound("Écart");
-      return withTx(pool, async (c) => {
-        const m = (await c.query(`select kind, target_id from payment_mismatches where id = $1`, [mismatchId])).rows[0];
-        if (!m) throw notFound("Écart");
-        // Même ordre de verrous que handleProviderEvent (l'opération, puis l'écart) : pas d'interblocage avec un webhook simultané.
-        const target = (await c.query(`select * from ${m.kind === "payment" ? "payments" : "payouts"} where id = $1 for update`, [m.target_id])).rows[0];
-        const live = (await c.query(`select resolved_at from payment_mismatches where id = $1 for update`, [mismatchId])).rows[0];
-        if (!target || !live) throw notFound("Écart");
-        if (live.resolved_at) throw new AppError("INVALID_STATE", "Cet écart est déjà traité.", 409);
+      return withMismatch(staffId, mismatchId, async (c, m, target, limit) => {
         const why = checkMismatchDecision(m.kind, target.status, outcome, note);
-        const at = ts(now());
-        if (outcome === "payout_paid") {
-          await c.query(`update payouts set status = 'paid', paid_at = $2 where id = $1`, [target.id, at]);
-          await post(c, payoutPaidEntries(ctx("payout", target.id, target.currency), { userId: target.user_id, amountMinor: target.amount_minor }));
-        } else if (outcome === "payout_failed") {
-          await c.query(`update payouts set status = 'failed', failure_code = 'AMOUNT_MISMATCH' where id = $1`, [target.id]);
-          await post(c, payoutFailedEntries(ctx("payout", target.id, target.currency), { userId: target.user_id, amountMinor: target.amount_minor, feeMinor: target.fee_minor }));
+        if (!needsSecondApproval(m.kind, target.status, Number(m.expected_minor), m.expected_currency, limit)) {
+          // Une proposition restée en attente n'a plus d'objet (retrait réglé entre-temps, ou seuil relevé).
+          await c.query(`update payment_mismatches set proposed_outcome = null, proposed_note = null, proposed_at = null, proposed_by = null where id = $1`, [mismatchId]);
+          return settleMismatch(c, m, target, staffId, outcome, why);
         }
-        await c.query(`update payment_mismatches set outcome = $2, note = $3, resolved_at = $4, resolved_by = $5 where id = $1`, [mismatchId, outcome, why, at, staffId]);
-        await c.query(`insert into audit_log (actor_id, action, target_type, target_id, meta) values ($1, 'payment_mismatch_resolved', $2, $3, $4)`,
-          [staffId, m.kind, target.id, JSON.stringify({ mismatchId, outcome, note: why })]);
-        return mismatchOf((await c.query(`${MISMATCH_SQL} where m.id = $1`, [mismatchId])).rows[0]);
+        if (m.proposed_outcome) throw proposalPending();
+        await c.query(`update payment_mismatches set proposed_outcome = $2, proposed_note = $3, proposed_at = $4, proposed_by = $5, rejected_note = null, rejected_by = null where id = $1`, [mismatchId, outcome, why, ts(now()), staffId]);
+        await auditMismatch(c, "payment_mismatch_proposed", m, staffId, { outcome, note: why });
+      });
+    },
+    async reviewPaymentMismatch(staffId, mismatchId, review) {
+      return withMismatch(staffId, mismatchId, async (c, m, target) => {
+        if (!m.proposed_outcome) throw noProposal();
+        if (review.action === "confirm") {
+          checkMismatchConfirm(m.kind, target.status, { outcome: m.proposed_outcome, by: m.proposed_by }, staffId, review.outcome);
+          return settleMismatch(c, m, target, staffId, m.proposed_outcome, m.proposed_note);
+        }
+        const why = checkMismatchNote(review.note);
+        await c.query(`update payment_mismatches set proposed_outcome = null, proposed_note = null, proposed_at = null, proposed_by = null, rejected_note = $2, rejected_by = $3 where id = $1`, [mismatchId, why, staffId]);
+        await auditMismatch(c, "payment_mismatch_rejected", m, staffId, { outcome: m.proposed_outcome, proposedBy: m.proposed_by, note: why });
       });
     },
 

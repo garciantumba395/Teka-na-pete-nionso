@@ -226,6 +226,37 @@ suite("PostgreSQL : comportements propres à la base", () => {
     }
   });
 
+  it("double validation : confirmation, refus et webhook simultanés, un seul effet ; la base refuse une même personne deux fois", async () => {
+    const [a, b, c] = [S("user-support-1"), S("user-support-2"), S("user-admin-1")];
+    for (let i = 0; i < 8; i++) {
+      const ref = `ref-double-${i}`;
+      const { rows: [po] } = await env.pool.query(
+        `insert into payouts (user_id, amount_minor, fee_minor, currency, method, msisdn, status, provider, provider_ref, idempotency_key)
+         values ($1, 28000000, 280000, 'CDF', 'mpesa', '+243810000001', 'processing', 'fake', $2, $2) returning id`, [S("user-marie"), ref]);
+      const ev = { type: "payout.succeeded" as const, providerRef: ref, currency: "CDF" as const };
+      await data.handleProviderEvent({ ...ev, eventId: `${ref}-faux`, amountMinor: 100 });
+      const m = (await data.listPaymentMismatches(a)).open.find((x) => x.targetId === po.id)!;
+      expect(m.needsSecond).toBe(true); // 280 000 FC = 100 $ au taux de l'application
+      await data.resolvePaymentMismatch(a, m.id, { outcome: "payout_failed", note: "Non versé, vérifié" });
+      if (i === 0) await expect(env.pool.query(`update payment_mismatches set outcome = 'payout_failed', note = 'x', resolved_at = now(), resolved_by = $2 where id = $1`, [m.id, a])).rejects.toThrow(/payment_mismatches_two_people/);
+      const res = await Promise.allSettled([
+        data.reviewPaymentMismatch(b, m.id, { action: "confirm", outcome: "payout_failed" }),
+        data.reviewPaymentMismatch(c, m.id, { action: "confirm", outcome: "payout_failed" }),
+        data.reviewPaymentMismatch(c, m.id, { action: "reject", note: "Pas d'accord" }),
+        data.handleProviderEvent({ ...ev, eventId: `${ref}-bon`, amountMinor: 28_000_000 }),
+      ]);
+      expect(res[3].status).toBe("fulfilled");
+      for (const r of res) if (r.status === "rejected") expect(r.reason.code).toBe("INVALID_STATE");
+      expect((await env.pool.query(`select count(distinct txn_id)::int as n, sum(amount_minor)::int as s from ledger_entries where ref_id = $1`, [po.id])).rows[0]).toEqual({ n: 1, s: 0 });
+    }
+  });
+
+  it("seuil de double validation : modifiable dans settings", async () => {
+    await env.pool.query(`update settings set value = '5000' where key = 'mismatch_review_usd_minor'`);
+    env.advance(60_000); // cache des réglages
+    expect((await data.listPaymentMismatches(S("user-support-1"))).reviewFromUsdMinor).toBe(5000);
+  });
+
   it("migration 0016 : les écarts déjà journalisés sont repris, un par opération, avec le dernier montant", async () => {
     const sql = readFileSync(join(MIGRATIONS, "0016_payment_mismatches.sql"), "utf8");
     const backfill = sql.slice(sql.indexOf("insert into payment_mismatches"), sql.indexOf("-- Même traitement"));

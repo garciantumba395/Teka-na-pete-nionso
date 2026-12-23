@@ -23,6 +23,8 @@ export interface FeeConfig {
   offers: { minPctBps: number; pendingTtlMs: number; acceptedTtlMs: number };
   /** Annonce masquée par la modération : délai laissé au vendeur pour la corriger et la renvoyer en vérification. */
   hiddenFixMs: number;
+  /** Retrait bloqué par un écart de montant : à partir de cette valeur (en cents USD, francs convertis), deux personnes doivent valider la clôture. */
+  mismatchReviewUsdMinor: number;
 }
 
 export type CourierFeeMode = "seller" | "platform";
@@ -53,6 +55,7 @@ export const FEES: FeeConfig = {
   courierFeeMode: "seller", // DÉCISION PAR DÉFAUT, modifiable par le propriétaire du produit (settings.courier_fee_mode)
   offers: { minPctBps: 5000, pendingTtlMs: 24 * 3_600_000, acceptedTtlMs: 24 * 3_600_000 }, // validé le 23/12/2026 : 50 %, 24 h, 24 h
   hiddenFixMs: 24 * 3_600_000, // validé le 23/12/2026 : 24 heures (settings.hidden_fix_hours)
+  mismatchReviewUsdMinor: 10_000, // validé le 23/12/2026 : 100 $ (settings.mismatch_review_usd_minor)
 };
 
 /** Zone de tarification : même commune, même ville (même parent), ou autre ville. Origine ou destination inconnue : « même ville ». */

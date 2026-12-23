@@ -80,10 +80,15 @@ export const disputeResolve = z.object({
   note: z.string().transform(cleanText).pipe(z.string().trim().max(1000)).optional(),
 });
 // ---- écarts de montant annoncés par le fournisseur
+const mismatchNote = z.string().transform(cleanText).pipe(z.string().trim().min(MISMATCH_NOTE_MIN, "Indique ce que tu as vérifié (5 à 500 caractères).").max(MISMATCH_NOTE_MAX, "Indique ce que tu as vérifié (5 à 500 caractères)."));
 export const mismatchResolve = z.object({
   outcome: z.enum(MISMATCH_OUTCOMES, { message: "Choisis une décision." }),
-  note: z.string().transform(cleanText).pipe(z.string().trim().min(MISMATCH_NOTE_MIN, "Indique ce que tu as vérifié (5 à 500 caractères).").max(MISMATCH_NOTE_MAX, "Indique ce que tu as vérifié (5 à 500 caractères).")),
+  note: mismatchNote,
 }).strict();
+export const mismatchReview = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("confirm"), outcome: z.enum(MISMATCH_OUTCOMES, { message: "Choisis une décision." }) }).strict(),
+  z.object({ action: z.literal("reject"), note: mismatchNote }).strict(),
+], { message: "Choisis une décision." });
 // ---- agent G : frais de livraison par coursier
 export const courierFeeModeInput = z.object({ mode: z.enum(["seller", "platform"], { message: "Choisis un mode." }) });
 export const reviewCreate = z.object({
