@@ -3,7 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { formatMoney } from "@/lib/money";
-import { SHIPMENT_EVENT_LABEL } from "@/lib/copy-courier";
+import { SHIPMENT_EVENT_KINDS } from "@/lib/copy-courier";
 import { formatDateTimeShort } from "@/lib/datetime";
 import { INTL_LOCALE, type Locale } from "@/i18n/config";
 import { useI18n } from "@/i18n/client";
@@ -233,7 +233,7 @@ export function ShipmentTimeline({ shipment }: { shipment: ShipmentView }) {
       <ol style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: "var(--space-8)" }}>
         {shipment.events.map((e) => (
           <li key={e.id} style={{ display: "flex", gap: "var(--space-12)", justifyContent: "space-between", alignItems: "baseline" }}>
-            <span>{e.kind in SHIPMENT_EVENT_LABEL ? t(`ui.ship_${e.kind}`) : e.kind}</span>
+            <span>{(SHIPMENT_EVENT_KINDS as readonly string[]).includes(e.kind) ? t(`ui.ship_${e.kind}`) : e.kind}</span>
             <span className="hint tnum" style={{ whiteSpace: "nowrap" }}>{shortDateTime(e.at, locale)}</span>
           </li>
         ))}

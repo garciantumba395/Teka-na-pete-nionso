@@ -15,7 +15,7 @@ export function BuyButton({ itemId, label, offerId }: { itemId: string; label: s
 
   async function buy() {
     if (busy) return;
-    const problem = courierProblem(delivery);
+    const problem = courierProblem(delivery, t);
     if (problem) {
       setError(problem);
       return;

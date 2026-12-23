@@ -55,7 +55,7 @@ function LotCard({ lot, lotKey, open, onOpen, splitNote }: { lot: CartLot; lotKe
 
   async function order() {
     if (busy) return;
-    const problem = courierProblem(delivery);
+    const problem = courierProblem(delivery, t);
     if (problem) {
       setError(problem);
       return;

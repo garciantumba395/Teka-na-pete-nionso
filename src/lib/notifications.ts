@@ -3,6 +3,7 @@ import notifytexts from "../i18n/ns/notifytexts";
 import { createTranslator, type Translator, type Vars } from "../i18n/translate";
 import { APP_NAME } from "./copy";
 import { FEES } from "./fees";
+import type { SmsCategory, SmsPreferences } from "./sms-prefs";
 
 // Notifications internes : types partagés par les deux couches de données, textes français et liens.
 // On stocke le TYPE et des identifiants (jamais de texte rédigé) : le libellé est produit à l'affichage,
@@ -99,15 +100,7 @@ export interface NotifySpec {
 
 // ---------------------------------------------------------------------------------------------- SMS
 
-export type SmsCategory = "orders" | "disputes";
-export interface SmsPreferences { orders: boolean; disputes: boolean }
-/** SMS critiques activés par défaut (ce sont des messages de service) ; chaque membre peut les couper. */
-export const DEFAULT_SMS_PREFERENCES: SmsPreferences = { orders: true, disputes: true };
-
-export const SMS_CATEGORIES: { key: SmsCategory; label: string; hint: string }[] = [
-  { key: "orders", label: "Commandes", hint: "Un SMS quand une de tes ventes est payée ou qu'un acheteur demande à l'annuler, et quand le vendeur remet ton colis au coursier." },
-  { key: "disputes", label: "Litiges", hint: "Un SMS quand un litige est ouvert ou résolu sur une de tes commandes." },
-];
+export { DEFAULT_SMS_PREFERENCES, SMS_CATEGORIES, type SmsCategory, type SmsPreferences } from "./sms-prefs";
 
 /** Sous-ensemble critique envoyé par SMS en plus de la notification interne. */
 export const SMS_KIND_CATEGORY: Partial<Record<NotificationKind, SmsCategory>> = {

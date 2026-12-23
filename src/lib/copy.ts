@@ -1,8 +1,6 @@
-// Tous les textes de l'interface, écrits pour ce produit (aucun repris de l'original).
-import orders from "@/i18n/ns/orders";
+// Constantes et libellés d'interface partagés. Les textes vivent dans src/i18n/ns.
+// Importé par des composants du navigateur : ne JAMAIS importer ici un catalogue (src/i18n/ns/*), il partirait dans le JavaScript de chaque page.
 import type { Translator } from "@/i18n/translate";
-
-// Français d'abord ; lingala et swahili plus tard : un seul endroit à traduire.
 
 export const APP_NAME = "NomAppli"; // PLACEHOLDER : le nom viendra de /replica-brand
 
@@ -25,13 +23,6 @@ export const ORDER_STATUSES = ["pending_payment", "paid", "in_delivery", "delive
 
 /** Libellé traduit du statut d'une commande (texte dans l'espace « orders », clés status_*). Statut inconnu : renvoyé tel quel. */
 export const orderStatusLabel = (t: Translator, status: string): string => ((ORDER_STATUSES as readonly string[]).includes(status) ? t(`orders.status_${status}`) : status);
-
-/** Table française (compatibilité pour les écrans pas encore migrés ; préférer orderStatusLabel). */
-export const ORDER_STATUS_LABEL: Record<string, string> = Object.fromEntries(ORDER_STATUSES.map((k) => [k, (orders.fr as Record<string, string>)[`status_${k}`]]));
-
-/** Messages d'erreur lisibles pour les codes de l'API. Les messages du serveur restent prioritaires. */
-export const ERROR_FALLBACK = "Une erreur est survenue. Réessaie dans un instant.";
-export const NETWORK_ERROR = "Connexion impossible. Vérifie ton réseau puis réessaie.";
 
 // ---- agent N : motifs de litige et de signalement (textes dans les espaces « disputes » et « reports »)
 export const DISPUTE_REASON_VALUES = ["not_received", "damaged", "not_as_described", "other"] as const;

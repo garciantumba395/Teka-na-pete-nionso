@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, ApiError } from "./api";
 import { useHydrated } from "./useHydrated";
 import { useI18n } from "@/i18n/client";
-import { SMS_CATEGORIES, type SmsCategory, type SmsPreferences } from "@/lib/notifications";
+import { SMS_CATEGORIES, type SmsCategory, type SmsPreferences } from "@/lib/sms-prefs";
 
 export function NotificationPrefs({ initial }: { initial: SmsPreferences }) {
   const hydrated = useHydrated();

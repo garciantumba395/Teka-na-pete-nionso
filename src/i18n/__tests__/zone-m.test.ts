@@ -2,15 +2,16 @@ import { describe, expect, it } from "vitest";
 import { translatorFor } from "../catalog";
 import { LOCALES } from "../config";
 import { courierProblem } from "@/components/client/DeliveryChoice";
-import { ORDER_STATUS_LABEL, ORDER_STATUSES, orderStatusLabel } from "@/lib/copy";
-import { COURIER_ORDER_STATUS_LABEL, courierOrderStatusLabel, SHIPMENT_EVENT_KINDS, SHIPMENT_EVENT_LABEL, shipmentEventLabel, shipmentStatusLabel } from "@/lib/copy-courier";
+import { ORDER_STATUSES, orderStatusLabel } from "@/lib/copy";
+import { COURIER_ORDER_STATUSES, courierOrderStatusLabel, SHIPMENT_EVENT_KINDS, shipmentEventLabel, shipmentStatusLabel } from "@/lib/copy-courier";
 import { formatDateTime, formatDateTimeShort } from "@/lib/datetime";
 import { formatMoney } from "@/lib/money";
 
 // Zone M : commande, paiement, portefeuille, coursier. Le français est la référence et ne bouge pas.
 describe("zone M : libellés de statut", () => {
   it("la table française est identique au texte d'origine", () => {
-    expect(ORDER_STATUS_LABEL).toEqual({
+    const fr = translatorFor("fr");
+    expect(Object.fromEntries(ORDER_STATUSES.map((s) => [s, orderStatusLabel(fr, s)]))).toEqual({
       pending_payment: "En attente de paiement",
       paid: "Payée, remise à organiser",
       in_delivery: "En cours de remise",
@@ -21,12 +22,12 @@ describe("zone M : libellés de statut", () => {
       cancelled: "Annulée",
       expired: "Expirée",
     });
-    expect(COURIER_ORDER_STATUS_LABEL).toEqual({
+    expect(Object.fromEntries(COURIER_ORDER_STATUSES.map((s) => [s, courierOrderStatusLabel(fr, s)]))).toEqual({
       paid: "Payée, colis à remettre au coursier",
       in_delivery: "Colis en route",
       delivered: "Livrée, délai de réclamation en cours",
     });
-    expect(SHIPMENT_EVENT_LABEL.auto_refunded).toBe("Remboursement automatique : colis jamais livré dans le délai");
+    expect(shipmentEventLabel(fr, "auto_refunded")).toBe("Remboursement automatique : colis jamais livré dans le délai");
   });
   it("chaque statut a un libellé dans chaque langue (repli sur le français pour ln et sw), jamais la clé brute", () => {
     for (const l of LOCALES) {
@@ -56,11 +57,11 @@ describe("zone M : pluriel, erreurs de saisie, montants, dates", () => {
     expect(translatorFor("fr")("misc_m.order_detail_lot", { count: 3 })).toBe("Détail du lot (3 articles)");
     expect(translatorFor("en")("misc_m.order_detail_lot", { count: 3 })).toBe("Bundle details (3 items)");
   });
-  it("courierProblem : français par défaut, traduit si on passe le traducteur, rien en main propre", () => {
+  it("courierProblem : dans la langue du traducteur, rien en main propre", () => {
     const base = { method: "courier" as const, areaId: "", landmark: "" };
-    expect(courierProblem({ ...base, method: "hand_delivery" })).toBeNull();
-    expect(courierProblem(base)).toBe("Choisis ta commune pour la livraison.");
-    expect(courierProblem({ ...base, areaId: "a", landmark: "ab" })).toBe("Décris un repère pour le coursier (3 caractères au moins).");
+    expect(courierProblem({ ...base, method: "hand_delivery" }, translatorFor("fr"))).toBeNull();
+    expect(courierProblem(base, translatorFor("fr"))).toBe("Choisis ta commune pour la livraison.");
+    expect(courierProblem({ ...base, areaId: "a", landmark: "ab" }, translatorFor("fr"))).toBe("Décris un repère pour le coursier (3 caractères au moins).");
     expect(courierProblem(base, translatorFor("en"))).toBe("Choose your commune for the delivery.");
     expect(courierProblem({ ...base, areaId: "a", landmark: "abc" }, translatorFor("en"))).toBeNull();
   });

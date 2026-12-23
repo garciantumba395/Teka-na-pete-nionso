@@ -5,7 +5,6 @@ import { api, ApiError } from "./api";
 import { formatMoney } from "@/lib/money";
 import type { Area, Currency, ShippingQuote } from "@/lib/types";
 import { useI18n } from "@/i18n/client";
-import courierNs from "@/i18n/ns/courier";
 import type { Translator } from "@/i18n/translate";
 
 // Choix du mode de livraison, partagé entre le sélecteur (dans la page) et le bouton « Acheter » (dans la barre du bas).
@@ -31,11 +30,11 @@ export function useDelivery(): DeliveryState {
 }
 
 /** Erreurs de saisie du mode coursier, avant tout appel au serveur (le serveur revalide toujours).
- *  `t` : traducteur de l'appelant (useI18n) ; sans lui, le texte sort en français. */
-export function courierProblem(d: DeliveryState, t?: Translator): string | null {
+ *  `t` : traducteur de l'appelant (useI18n). */
+export function courierProblem(d: DeliveryState, t: Translator): string | null {
   if (d.method !== "courier") return null;
-  if (!d.areaId) return t ? t("courier.problem_area") : courierNs.fr.problem_area;
-  if (d.landmark.trim().length < 3) return t ? t("courier.problem_landmark") : courierNs.fr.problem_landmark;
+  if (!d.areaId) return t("courier.problem_area");
+  if (d.landmark.trim().length < 3) return t("courier.problem_landmark");
   return null;
 }
 
