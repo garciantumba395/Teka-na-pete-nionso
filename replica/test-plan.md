@@ -262,17 +262,17 @@ Deux exécutions : **couche factice** (`npm run test:e2e`) et **PostgreSQL** (`n
 
 ## Couverture
 
-Exécution du 2026-12-23 sur la branche `claude/upbeat-noether-vq7x7j`, après toutes les fusions : 270 tests Playwright par couche, les deux suites lancées en même temps.
+Exécution du 2026-12-23 sur la branche `claude/upbeat-noether-vq7x7j`, avec l'écran des écarts de paiement : 273 tests Playwright par couche, en deux passages (nouvel écran et accessibilité, puis tout le reste), les deux couches en même temps.
 
 | Cible | Réussis | Échoués | Ignorés |
 | --- | --- | --- | --- |
-| Couche factice (`npm run test:e2e`) | 267 | 0 | 3 |
-| PostgreSQL (`npm run test:e2e:pg`) | 268 | 0 | 2 |
-| Unitaires + contrat des deux couches (`npm run test:pg`) | 623 | 0 | 0 |
+| Couche factice (`npm run test:e2e`) | 270 | 0 | 3 |
+| PostgreSQL (`npm run test:e2e:pg`) | 271 | 0 | 2 |
+| Unitaires + contrat des deux couches (`npm run test:pg`) | 635 | 0 | 0 |
 
 - **Ignorés** : par construction (contrôle fait une seule fois sur mobile ; vérifications de base seulement sur PostgreSQL).
 - **Instabilité** : sous forte charge (plusieurs agents en parallèle), quelques tests échouent par intermittence (voir `bugs.md`) ; sur machine calme, deux passages complets consécutifs sans échec. À savoir pour l'intégration continue : ne pas lancer plusieurs suites sur la même machine.
-- **Audit d'accessibilité** : 63 écrans et 12 écrans coursier, en mobile et en bureau, 0 violation grave ou critique.
+- **Audit d'accessibilité** : 64 écrans et 12 écrans coursier, en mobile et en bureau, 0 violation grave ou critique.
 - **Défauts** : tous corrigés, aucun S1 ni S2 ouvert (voir `bugs.md`).
 - **Non construits** : compte Pro, retours, étiquette prépayée, point relais, carte.
 - **Manuels, non exécutés** : les 6 points ci-dessus, plus service worker et bandeau d'installation sur un vrai téléphone, SMS et paiement réels, coursier réel.
