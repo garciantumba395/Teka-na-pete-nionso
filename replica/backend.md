@@ -83,6 +83,7 @@ L'ordonnanceur appelle `GET` ou `POST /api/internal/jobs/<nom>` avec `Authorizat
 | `expire_unpaid_orders` | 5 min | Libère les articles des commandes non payées |
 | `reconcile_pending_payments` | 5 min | Rattrape un webhook perdu en interrogeant le PSP |
 | `release_delivered_orders` | 15 à 30 min | Paie le vendeur 48 h après réception par coursier, sans litige |
+| `retry_refunds` | 5 min | Relance les remboursements refusés, sans réponse ou jamais envoyés |
 | `send_order_reminders` | horaire | Rappels et expirations notifiés |
 | `refund_unhanded_orders` | horaire | Rembourse les commandes payées jamais remises |
 | `refund_stale_courier_orders` | horaire | Rembourse les colis jamais livrés |
@@ -106,8 +107,8 @@ select id, status, created_at from payments
 select o.id from orders o left join shipments s on s.order_id = o.id
  where o.status in ('paid','in_delivery') and s.id is null;
 
--- 4. Remboursements refusés par le PSP, à relancer à la main
-select created_at, meta from audit_log where action = 'refund_failed' order by created_at desc;
+-- 4. Remboursements non exécutés (écran /staff/refunds) ; next_attempt_at vide = plus de relance automatique
+select id, payment_id, amount_minor, currency, status, attempts, failure, uncertain, next_attempt_at from refunds where status in ('pending','sending','failed') and created_at < now() - interval '15 minutes' order by created_at;
 
 -- 4 bis. Écarts de montant à traiter par l'assistance (écran /staff/payment-mismatches)
 select kind, target_id, expected_minor, received_minor, created_at from payment_mismatches where resolved_at is null order by created_at;

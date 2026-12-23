@@ -23,12 +23,25 @@ export interface PayoutRequest {
   idempotencyKey: string;
 }
 
+export interface RefundRequest {
+  providerRef: string;
+  amountMinor: number;
+  currency: Currency;
+  idempotencyKey: string;
+}
+
 export interface PaymentProvider {
   readonly name: string;
   /** Demande à l'abonné de valider sur son téléphone. Le résultat final arrive par webhook. */
   initiateCollection(req: CollectionRequest): Promise<{ providerRef: string }>;
   initiatePayout(req: PayoutRequest): Promise<{ providerRef: string }>;
-  refund(args: { providerRef: string; amountMinor: number }): Promise<{ ok: boolean }>;
+  /**
+   * Rembourse un encaissement. `ok: false` = refus clair, rien n'a été versé. Lever une exception = issue inconnue.
+   * `idempotencyKey` est la même à chaque relance : la transmettre au fournisseur.
+   */
+  refund(args: RefundRequest): Promise<{ ok: boolean; failureCode?: string }>;
+  /** Vrai SEULEMENT si le fournisseur garantit qu'une même clé ne rembourse qu'une fois. Sinon, un envoi sans réponse n'est jamais relancé automatiquement. */
+  readonly refundIdempotent: boolean;
   /**
    * Interroge l'état d'un encaissement (rattrapage quand un webhook se perd).
    * Optionnel : un fournisseur qui n'expose pas cette fonction est rattrapé par le rapprochement quotidien.

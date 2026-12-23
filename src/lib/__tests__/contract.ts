@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { deriveHandoverCode } from "../handover";
 import { FEES, protectionFee } from "../fees";
 import { describeNotification } from "../notifications";
+import type { FakeMobileMoneyProvider } from "../payments/fake-provider";
+import { REFUND_PENDING_GRACE_MS, REFUND_RETRY_DELAYS_MS } from "../refunds";
 import { AppError, type LedgerEntry, type ProviderEvent } from "../types";
 import { seedId as S } from "../data/ids";
 import type { DataLayer } from "../data/types";
@@ -23,6 +25,8 @@ export interface ContractEnv {
   pendingEvents(): Promise<ProviderEvent[]>;
   flush(): Promise<void>;
   refunds(): number;
+  /** Fournisseur factice : simule refus et pannes de remboursement. */
+  provider: FakeMobileMoneyProvider;
   /** agent C : SMS « envoyés » par le fournisseur factice, et attente des envois en cours (ils ne bloquent jamais la méthode métier). */
   sentSms(): { to: string; text: string }[];
   settleSms(): Promise<void>;
@@ -334,6 +338,104 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
       it("seul le vendeur saisit le code ; l'acheteur ne peut pas se l'auto-valider", async () => {
         const { order, buyer } = await paidOrder();
         expect(code(await rejects(data.confirmDelivery(order.id, buyer.id, deriveHandoverCode(order.id))))).toBe("NOT_FOUND");
+      });
+    });
+
+    describe("remboursements refusés par le fournisseur", () => {
+      const support = S("user-support-1");
+      const only = async () => (await data.listRefundIssues(support)).open[0];
+      async function failedRefund(mode: "refuse" | "throw" | "lost" = "refuse") {
+        const o = await paidOrder();
+        env.provider.refundMode = mode;
+        await data.cancelOrder(o.order.id, o.seller.id); // l'annulation aboutit malgré le refus
+        return o;
+      }
+      it("refus : la commande est annulée, le remboursement apparaît, puis la relance automatique le règle une seule fois", async () => {
+        const { order, buyer, item } = await failedRefund();
+        expect((await data.getOrder(order.id, buyer.id)).status).toBe("cancelled");
+        const r = await only();
+        expect(r).toMatchObject({ orderId: order.id, itemTitle: item.title, memberName: "Acheteur", amountMinor: order.totalMinor, currency: "USD", status: "failed", attempts: 1, failure: "refused", failureCode: "INSUFFICIENT_FLOAT", uncertain: false, nextAttemptAt: env.now() + REFUND_RETRY_DELAYS_MS[0] });
+        env.provider.refundMode = "ok";
+        expect(await data.retryDueRefunds()).toEqual({ sent: 0, failed: 0 }); // pas encore l'heure
+        env.advance(REFUND_RETRY_DELAYS_MS[0]);
+        expect(await data.retryDueRefunds()).toEqual({ sent: 1, failed: 0 });
+        expect(await data.retryDueRefunds()).toEqual({ sent: 0, failed: 0 });
+        expect(env.provider.refunds).toEqual([{ providerRef: r.providerRef, amountMinor: order.totalMinor, currency: "USD", idempotencyKey: r.id }]);
+        const after = await data.listRefundIssues(support);
+        expect(after.open).toEqual([]);
+        expect(after.closed).toMatchObject([{ id: r.id, status: "sent", attempts: 2, failure: null }]);
+        expect(await account("order_escrow")).toBe(0);
+        expect(await ledgerSum("USD")).toBe(0);
+      });
+      it("délais croissants, puis plus de relance automatique ; l'assistance peut encore relancer", async () => {
+        await failedRefund("throw");
+        for (const [i, d] of REFUND_RETRY_DELAYS_MS.entries()) {
+          expect(await only()).toMatchObject({ attempts: i + 1, failure: "no_answer", uncertain: false, nextAttemptAt: env.now() + d });
+          env.advance(d);
+          expect(await data.retryDueRefunds()).toEqual({ sent: 0, failed: 1 });
+        }
+        const r = await only();
+        expect(r.nextAttemptAt).toBeNull();
+        env.advance(30 * 86_400_000);
+        expect(await data.retryDueRefunds()).toEqual({ sent: 0, failed: 0 });
+        expect((await data.retryRefund(support, r.id)).status).toBe("failed");
+        env.provider.refundMode = "ok";
+        expect((await data.retryRefund(support, r.id)).status).toBe("sent");
+        expect(code(await rejects(data.retryRefund(support, r.id)))).toBe("INVALID_STATE");
+        expect(env.refunds()).toBe(1);
+      });
+      it("réponse perdue alors que l'argent est versé : la même clé évite un second versement", async () => {
+        await failedRefund("lost");
+        env.provider.refundMode = "ok";
+        expect((await data.retryRefund(support, (await only()).id)).status).toBe("sent");
+        expect(env.refunds()).toBe(1);
+      });
+      it("fournisseur sans garantie anti-doublon : un envoi sans réponse n'est jamais relancé seul, un refus clair l'est", async () => {
+        env.provider.refundIdempotent = false;
+        await failedRefund("lost");
+        const r = await only();
+        expect(r).toMatchObject({ uncertain: true, nextAttemptAt: null });
+        env.advance(10 * 86_400_000);
+        expect(await data.retryDueRefunds()).toEqual({ sent: 0, failed: 0 });
+        expect(env.refunds()).toBe(1);
+        env.provider.refundMode = "refuse";
+        expect(await data.retryRefund(support, r.id)).toMatchObject({ status: "failed", uncertain: false, nextAttemptAt: env.now() + REFUND_RETRY_DELAYS_MS[1] });
+      });
+      it("remboursé à la main : justification obligatoire, aucun versement, plus de relance", async () => {
+        await failedRefund();
+        const { id } = await only();
+        expect(code(await rejects(data.settleRefundManually(support, id, "  ab ")))).toBe("VALIDATION");
+        const before = (await env.ledger()).length;
+        expect(await data.settleRefundManually(support, id, "Transfert n° 55")).toMatchObject({ status: "manual", note: "Transfert n° 55", nextAttemptAt: null, settledAt: env.now() });
+        env.provider.refundMode = "ok";
+        env.advance(10 * 86_400_000);
+        expect(await data.retryDueRefunds()).toEqual({ sent: 0, failed: 0 });
+        expect(code(await rejects(data.retryRefund(support, id)))).toBe("INVALID_STATE");
+        expect(code(await rejects(data.settleRefundManually(support, id, "Encore une fois")))).toBe("INVALID_STATE");
+        expect(env.refunds()).toBe(0);
+        expect((await env.ledger()).length).toBe(before);
+        expect((await data.listRefundIssues(support)).closed.map((r) => r.id)).toEqual([id]);
+      });
+      it("deux relances simultanées : un seul appel au fournisseur", async () => {
+        await failedRefund();
+        const { id } = await only();
+        env.provider.refundMode = "ok";
+        env.provider.refundIdempotent = false; // le fournisseur ne dédoublonne pas : c'est à l'application de le faire
+        const res = await Promise.allSettled([data.retryRefund(support, id), data.retryRefund(support, id), data.retryRefund(support, id)]);
+        expect(res.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+        expect(env.refunds()).toBe(1);
+      });
+      it("réservé à l'assistance ; un remboursement accepté du premier coup n'apparaît pas", async () => {
+        const { buyer, order, seller } = await paidOrder();
+        await data.cancelOrder(order.id, seller.id);
+        env.advance(REFUND_PENDING_GRACE_MS);
+        expect(await data.listRefundIssues(support)).toEqual({ open: [], closed: [] });
+        for (const id of [buyer.id, seller.id]) {
+          expect(code(await rejects(data.listRefundIssues(id)))).toBe("NOT_FOUND");
+          expect(code(await rejects(data.retryRefund(id, S("x"))))).toBe("NOT_FOUND");
+          expect(code(await rejects(data.settleRefundManually(id, S("x"), "Tentative")))).toBe("NOT_FOUND");
+        }
+        expect(code(await rejects(data.retryRefund(support, S("x"))))).toBe("NOT_FOUND");
       });
     });
 

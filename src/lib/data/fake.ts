@@ -29,6 +29,7 @@ import { CONDITIONS, validateListing, type ListingInput } from "../validation";
 import type { DataLayer } from "./types";
 import { cleanFollowValue, followKey, followLimitError, FOLLOW_MAX, FOR_YOU_MAX, priceSortKey, type FollowKind } from "../discovery";
 import { USD_CDF_RATE } from "../money";
+import { afterRefundFailure, REFUND_CLOSED_LIMIT, REFUND_PENDING_GRACE_MS, REFUND_SENDING_STALE_MS, refundBusy, refundSettled, sendRefund, type RefundView } from "../refunds";
 import { cleanLine } from "../text";
 import { allowedOutcomes, checkMismatchConfirm, checkMismatchDecision, checkMismatchNote, MISMATCH_CLOSED_LIMIT, needsSecondApproval, noProposal, proposalPending, type MismatchKind, type MismatchOutcome, type PaymentMismatch } from "../mismatch";
 import { seedAreas, seedCategories, seedItems, seedUsers } from "./seed";
@@ -511,13 +512,53 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       : new AppError("CANCEL_REQUEST_NONE", "Aucune demande d'annulation en attente sur cette commande.", 409);
   // ---- fin agent A
 
+  // ---- remboursements chez le fournisseur (mêmes règles que la couche PostgreSQL)
+  interface RefundRec extends Omit<RefundView, "orderId" | "itemTitle" | "memberName" | "method" | "providerRef" | "settledByName"> { pay: Payment; settledBy: string | null }
+  const refundQueue = new Map<string, RefundRec>();
+  function queueRefund(pay: Payment): RefundRec {
+    const at = now();
+    const r: RefundRec = {
+      id: randomUUID(), pay, amountMinor: pay.amountMinor, currency: pay.currency, status: "pending", attempts: 0, failure: null, failureCode: null, uncertain: false,
+      createdAt: at, lastAttemptAt: null, nextAttemptAt: at + REFUND_PENDING_GRACE_MS, settledAt: null, settledBy: null, note: null,
+    };
+    refundQueue.set(r.id, r);
+    return r;
+  }
+  const refundStale = (r: RefundRec, at: number) => r.status === "sending" && r.lastAttemptAt! <= at - REFUND_SENDING_STALE_MS;
+  async function sendQueuedRefund(r: RefundRec, dueAt?: number): Promise<"sent" | "failed" | null> {
+    const at = now();
+    const due = dueAt === undefined || (r.nextAttemptAt !== null && r.nextAttemptAt <= dueAt);
+    if (!(((r.status === "pending" || r.status === "failed") && due) || refundStale(r, dueAt ?? at))) return null;
+    const attempt = ++r.attempts;
+    Object.assign(r, { status: "sending", lastAttemptAt: at, nextAttemptAt: null });
+    const res = await sendRefund(provider, { id: r.id, provider: provider.name, providerRef: r.pay.providerRef ?? null, amountMinor: r.amountMinor, currency: r.currency });
+    if (r.status !== "sending" || r.attempts !== attempt) return res.ok ? "sent" : "failed"; // réponse tardive
+    if (res.ok) Object.assign(r, { status: "sent", settledAt: now(), failure: null, failureCode: null, uncertain: false });
+    else Object.assign(r, { status: "failed", failure: res.failure, failureCode: res.code, ...afterRefundFailure(res.failure, attempt, provider.refundIdempotent, now()) });
+    return res.ok ? "sent" : "failed";
+  }
+  function refundView({ pay, settledBy, ...r }: RefundRec): RefundView {
+    const order = orders.get(pay.orderId);
+    return {
+      ...r, failure: r.failure ?? (r.status === "sending" ? "interrupted" : null), uncertain: r.uncertain || r.status === "sending",
+      orderId: pay.orderId, itemTitle: order ? orderTitle(order) : null, memberName: (order && users.get(order.buyerId)?.displayName) ?? "",
+      method: pay.method, providerRef: pay.providerRef ?? null, settledByName: settledBy ? users.get(settledBy)?.displayName ?? null : null,
+    };
+  }
+  function refundFor(staffId: string, id: string): RefundRec {
+    requireRole(staffId, ["support", "admin"]);
+    const r = refundQueue.get(id);
+    if (!r) throw notFound("Remboursement");
+    return r;
+  }
+
   /** Rembourse intégralement l'acheteur depuis le séquestre (grand livre + fournisseur de paiement). */
   async function refundEscrow(order: Order) {
     post(refundEntries(ctx("order", order.id, order.currency), order.totalMinor));
     const pay = [...payments.values()].find((p) => p.orderId === order.id && p.status === "succeeded");
     if (pay) {
       pay.status = "refunded";
-      if (pay.providerRef) await provider.refund({ providerRef: pay.providerRef, amountMinor: pay.amountMinor });
+      await sendQueuedRefund(queueRefund(pay));
     }
   }
 
@@ -1163,7 +1204,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
           post(holdEntries(ctx("payment", pay.id, order.currency), pay.amountMinor));
           post(refundEntries(ctx("payment", pay.id, order.currency), pay.amountMinor));
           pay.status = "refunded";
-          if (pay.providerRef) await provider.refund({ providerRef: pay.providerRef, amountMinor: pay.amountMinor });
+          await sendQueuedRefund(queueRefund(pay));
         }
         return { duplicate: false };
       }
@@ -1294,6 +1335,40 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       const dOrder = loadOrder(d.orderId);
       bothParties(dOrder, () => ({ userId: "", kind: "dispute_message", payload: { orderId: d.orderId, disputeId, itemTitle: orderTitle(dOrder) }, eventKey: `dispute_message:${noteId}` }), authorId);
       return disputeView(d, authorId);
+    },
+
+    async listRefundIssues(staffId) {
+      requireRole(staffId, ["support", "admin"]);
+      const all = [...refundQueue.values()];
+      const at = now();
+      return {
+        open: all.filter((r) => r.status === "failed" || (r.status === "pending" && r.createdAt <= at - REFUND_PENDING_GRACE_MS) || refundStale(r, at)).sort((a, b) => a.createdAt - b.createdAt).map(refundView),
+        closed: all.filter((r) => r.status === "manual" || (r.status === "sent" && r.attempts > 1)).sort((a, b) => b.settledAt! - a.settledAt!).slice(0, REFUND_CLOSED_LIMIT).map(refundView),
+      };
+    },
+    async retryRefund(staffId, refundId) {
+      const r = refundFor(staffId, refundId);
+      if (!(await sendQueuedRefund(r))) throw r.status === "sent" || r.status === "manual" ? refundSettled() : refundBusy();
+      return refundView(r);
+    },
+    async settleRefundManually(staffId, refundId, note) {
+      const r = refundFor(staffId, refundId);
+      const why = checkMismatchNote(note);
+      if (r.status === "sent" || r.status === "manual") throw refundSettled();
+      if (r.status === "sending" && !refundStale(r, now())) throw refundBusy();
+      Object.assign(r, { status: "manual", note: why, settledAt: now(), settledBy: staffId, nextAttemptAt: null });
+      return refundView(r);
+    },
+    async retryDueRefunds(o) {
+      const at = o?.at ?? now();
+      const all = [...refundQueue.values()];
+      if (!provider.refundIdempotent) for (const r of all) if (refundStale(r, at)) Object.assign(r, { status: "failed", failure: "interrupted", uncertain: true, nextAttemptAt: null });
+      const out = { sent: 0, failed: 0 };
+      for (const r of all) {
+        const res = await sendQueuedRefund(r, at);
+        if (res) out[res]++;
+      }
+      return out;
     },
 
     async listOpenDisputes(staffId) {

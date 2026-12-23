@@ -11,6 +11,7 @@ import {
   releaseEntries, type NewEntry,
 } from "../../ledger";
 import { USD_CDF_RATE } from "../../money";
+import { afterRefundFailure, REFUND_BATCH, REFUND_CLOSED_LIMIT, REFUND_PENDING_GRACE_MS, REFUND_SENDING_STALE_MS, refundBusy, refundSettled, sendRefund, type RefundView } from "../../refunds";
 import { cleanFollowValue, followKey, followLimitError, FOLLOW_MAX, FOR_YOU_MAX, type Follows } from "../../discovery";
 import { cleanLine } from "../../text";
 import { allowedOutcomes, checkMismatchConfirm, checkMismatchDecision, checkMismatchNote, MISMATCH_CLOSED_LIMIT, needsSecondApproval, noProposal, proposalPending, type MismatchKind, type MismatchOutcome, type PaymentMismatch } from "../../mismatch";
@@ -36,6 +37,15 @@ import { pgCode, withTx, type Client, type Pool, type Queryable } from "./pool";
 import { checkListingText, publicRule } from "../../prohibited";
 import { createProhibitedLoader } from "./prohibited";
 import { createSettingsLoader } from "./settings";
+
+const REFUND_SQL = `select r.*, p.provider_ref, p.order_id, p.method, b.display_name as member_name, s.display_name as settled_name,
+    (select i.title from order_items oi join items i on i.id = oi.item_id where oi.order_id = p.order_id order by i.id limit 1) as item_title
+  from refunds r join payments p on p.id = r.payment_id left join orders o on o.id = p.order_id left join profiles b on b.id = o.buyer_id left join profiles s on s.id = r.settled_by`;
+const refundOf = (r: Row): RefundView => ({
+  id: r.id, orderId: r.order_id, itemTitle: r.item_title, memberName: r.member_name ?? "", method: r.method, providerRef: r.provider_ref, amountMinor: r.amount_minor, currency: r.currency,
+  status: r.status, attempts: r.attempts, failure: r.failure ?? (r.status === "sending" ? "interrupted" : null), failureCode: r.failure_code, uncertain: r.uncertain || r.status === "sending", createdAt: r.created_at.getTime(),
+  lastAttemptAt: r.claimed_at?.getTime() ?? null, nextAttemptAt: r.next_attempt_at?.getTime() ?? null, settledAt: r.settled_at?.getTime() ?? null, settledByName: r.settled_name, note: r.note,
+});
 
 export interface PgOptions {
   now?: () => number;
@@ -572,7 +582,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
    * cours de création. Les annonces sont retirées une première fois (bloque les nouvelles commandes), puis une seconde fois une
    * fois TOUTES les commandes ouvertes verrouillées : une annulation validée entre-temps a pu remettre un article en vente.
    */
-  async function banMemberTx(c: Client, staffId: string, userId: string, reason: string, jobs: SmsJob[]): Promise<{ providerRef: string; amountMinor: number }[]> {
+  async function banMemberTx(c: Client, staffId: string, userId: string, reason: string, jobs: SmsJob[]): Promise<string[]> {
     const u = (await c.query(`select role, status from profiles where id = $1 and deleted_at is null for no key update`, [userId])).rows[0];
     if (!u) throw notFound("Membre");
     if (u.role !== "member") throw new AppError("TEAM_MEMBER", "Un membre de l'équipe ne peut pas être bloqué.", 409);
@@ -585,7 +595,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
     const withdraw = () => c.query(
       `update items set status = 'removed', fix_deadline = null, review_requested_at = null, updated_at = $2 where seller_id = $1 and status in ('active','draft','hidden')`, [userId, at]);
     await withdraw();
-    const refunds: { providerRef: string; amountMinor: number }[] = [];
+    const refunds: string[] = [];
     const ids = (await c.query(
       `select id from orders where (buyer_id = $1 or seller_id = $1) and status in ('pending_payment','paid','in_delivery','delivered','disputed') order by id for update`, [userId])).rows.map((r) => r.id as string);
     for (const id of ids) {
@@ -624,11 +634,11 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
     return { id: r.id, targetType: r.target_type, targetId: r.target_id, targetLabel: r.label ?? "Supprimé", reason: r.reason, details: r.details ?? "", reporterName: r.reporter_name, status: r.status, createdAt: r.created_at.getTime() };
   }
 
-  /** Rembourse l'acheteur depuis le séquestre. Retourne la demande à envoyer au fournisseur, à exécuter APRÈS la transaction. */
-  async function refundEscrowTx(c: Client, order: Order): Promise<{ providerRef: string; amountMinor: number } | null> {
+  /** Rembourse l'acheteur depuis le séquestre. Retourne le remboursement mis en file, à envoyer APRÈS la transaction. */
+  async function refundEscrowTx(c: Client, order: Order): Promise<string | null> {
     await post(c, refundEntries(ctx("order", order.id, order.currency), order.totalMinor));
     const pay = (await c.query(`update payments set status = 'refunded', refunded_minor = amount_minor where order_id = $1 and status = 'succeeded' returning *`, [order.id])).rows[0];
-    return pay?.provider_ref ? { providerRef: pay.provider_ref, amountMinor: pay.amount_minor } : null;
+    return pay ? queueRefundTx(c, pay) : null;
   }
 
   // ---- agent C : notifications
@@ -1284,7 +1294,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
     },
 
     async cancelOrder(orderId, actorId) {
-      let refund: { providerRef: string; amountMinor: number } | null = null;
+      let refund: string | null = null;
       await withTx(pool, async (c) => {
         const order = await loadOrder(c, orderId, true);
         if (order.buyerId !== actorId && order.sellerId !== actorId) throw notFound("Commande");
@@ -1302,7 +1312,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
           // Vendeur, non remis : remboursement intégral de l'acheteur.
           await post(c, refundEntries(ctx("order", orderId, order.currency), order.totalMinor));
           const pay = (await c.query(`update payments set status = 'refunded', refunded_minor = amount_minor where order_id = $1 and status = 'succeeded' returning *`, [orderId])).rows[0];
-          if (pay?.provider_ref) refund = { providerRef: pay.provider_ref, amountMinor: pay.amount_minor };
+          if (pay) refund = await queueRefundTx(c, pay);
           await c.query(`update orders set status = 'cancelled', cancelled_at = $2 where id = $1`, [orderId, ts(now())]);
         } else {
           throw new AppError("INVALID_STATE", "Cette commande ne peut plus être annulée.", 409);
@@ -1343,7 +1353,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
     },
 
     async acceptCancellation(orderId, sellerId) {
-      let refund: { providerRef: string; amountMinor: number } | null = null;
+      let refund: string | null = null;
       await withTx(pool, async (c) => {
         const order = await cancelCtx(c, orderId, sellerId, "seller");
         const id = await pendingRequestTx(c, orderId);
@@ -1368,7 +1378,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
     // ---- fin agent A
 
     async handleProviderEvent(ev) {
-      let refund: { providerRef: string; amountMinor: number } | null = null;
+      let refund: string | null = null;
       const jobs: SmsJob[] = [];
       const res = await withTx<{ duplicate: boolean; matched: boolean }>(pool, async (c) => {
         // Référence inconnue : on n'enregistre PAS l'événement, il pourra être rejoué (le PSP répond parfois avant
@@ -1421,7 +1431,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
             await post(c, holdEntries(ctx("payment", pay.id, order.currency), pay.amount_minor));
             await post(c, refundEntries(ctx("payment", pay.id, order.currency), pay.amount_minor));
             await c.query(`update payments set status = 'refunded', refunded_minor = amount_minor where id = $1`, [pay.id]);
-            if (pay.provider_ref) refund = { providerRef: pay.provider_ref, amountMinor: pay.amount_minor };
+            refund = await queueRefundTx(c, pay);
           }
         } else {
           const po = (await c.query(`select * from payouts where provider = $1 and provider_ref = $2 for update`, [provider.name, ev.providerRef])).rows[0];
@@ -1754,6 +1764,54 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
       });
     },
 
+    // ---- remboursements non exécutés par le fournisseur
+    async listRefundIssues(staffId) {
+      await requireRole(pool, staffId, ["support", "admin"]);
+      const [open, closed] = await Promise.all([
+        pool.query(`${REFUND_SQL} where r.status = 'failed' or (r.status = 'pending' and r.created_at <= $1) or (r.status = 'sending' and r.claimed_at <= $2) order by r.created_at, r.id limit 200`,
+          [ts(now() - REFUND_PENDING_GRACE_MS), ts(now() - REFUND_SENDING_STALE_MS)]),
+        pool.query(`${REFUND_SQL} where r.status = 'manual' or (r.status = 'sent' and r.attempts > 1) order by r.settled_at desc, r.id limit ${REFUND_CLOSED_LIMIT}`),
+      ]);
+      return { open: open.rows.map(refundOf), closed: closed.rows.map(refundOf) };
+    },
+    async retryRefund(staffId, refundId) {
+      await requireRole(pool, staffId, ["support", "admin"]);
+      if (!isUuid(refundId)) throw notFound("Remboursement");
+      const done = await sendQueuedRefund(refundId);
+      const r = (await pool.query(`select status, payment_id, attempts from refunds where id = $1`, [refundId])).rows[0];
+      if (!r) throw notFound("Remboursement");
+      if (!done) throw r.status === "sent" || r.status === "manual" ? refundSettled() : refundBusy();
+      await pool.query(`insert into audit_log (actor_id, action, target_type, target_id, meta) values ($1, 'refund_retried', 'payment', $2, $3)`, [staffId, r.payment_id, JSON.stringify({ refundId, result: done, attempts: r.attempts })]);
+      return refundViewOf(pool, refundId);
+    },
+    async settleRefundManually(staffId, refundId, note) {
+      await requireRole(pool, staffId, ["support", "admin"]);
+      if (!isUuid(refundId)) throw notFound("Remboursement");
+      const why = checkMismatchNote(note);
+      return withTx(pool, async (c) => {
+        const r = (await c.query(`select * from refunds where id = $1 for update`, [refundId])).rows[0];
+        if (!r) throw notFound("Remboursement");
+        if (r.status === "sent" || r.status === "manual") throw refundSettled();
+        if (r.status === "sending" && r.claimed_at.getTime() > now() - REFUND_SENDING_STALE_MS) throw refundBusy();
+        await c.query(`update refunds set status = 'manual', note = $2, settled_at = $3, settled_by = $4, next_attempt_at = null where id = $1`, [refundId, why, ts(now()), staffId]);
+        await c.query(`insert into audit_log (actor_id, action, target_type, target_id, meta) values ($1, 'refund_manual', 'payment', $2, $3)`, [staffId, r.payment_id, JSON.stringify({ refundId, note: why, amountMinor: r.amount_minor, currency: r.currency })]);
+        return refundViewOf(c, refundId);
+      });
+    },
+    async retryDueRefunds(o) {
+      const at = o?.at ?? now();
+      const stale = ts(at - REFUND_SENDING_STALE_MS);
+      // Envoi interrompu chez un fournisseur sans garantie anti-doublon : une personne doit d'abord vérifier.
+      if (!provider.refundIdempotent) await pool.query(`update refunds set status = 'failed', failure = 'interrupted', uncertain = true, next_attempt_at = null where status = 'sending' and claimed_at <= $1`, [stale]);
+      const ids = (await pool.query(`select id from refunds where (status in ('pending','failed') and next_attempt_at <= $1) or (status = 'sending' and claimed_at <= $2) order by created_at limit ${REFUND_BATCH}`, [ts(at), stale])).rows.map((r) => r.id as string);
+      const out = { sent: 0, failed: 0 };
+      for (const id of ids) {
+        const res = await sendQueuedRefund(id, at);
+        if (res) out[res]++;
+      }
+      return out;
+    },
+
     async listOpenDisputes(staffId) {
       await requireRole(pool, staffId, ["support", "admin"]);
       const r = await pool.query(
@@ -1766,7 +1824,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
     async resolveDispute(staffId, disputeId, outcome: DisputeOutcome, note) {
       await requireRole(pool, staffId, ["support", "admin"]);
       if (!isUuid(disputeId)) throw notFound("Litige");
-      let refund: { providerRef: string; amountMinor: number } | null = null;
+      let refund: string | null = null;
       const jobs: SmsJob[] = [];
       await withTx(pool, async (c) => {
         const d = (await c.query(`select * from disputes where id = $1 for update`, [disputeId])).rows[0];
@@ -1801,7 +1859,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
       const ids = (await pool.query(`select id from orders where status in ('paid','in_delivery') and not (status = 'in_delivery' and delivery_method = 'courier') and paid_at <= $1 order by paid_at limit 200`, [cutoff])).rows.map((r) => r.id as string);
       let n = 0;
       for (const id of ids) {
-        let refund: { providerRef: string; amountMinor: number } | null = null;
+        let refund: string | null = null;
         const done = await withTx(pool, async (c) => {
           const order = await loadOrder(c, id, true);
           if (order.status !== "paid" && order.status !== "in_delivery") return false; // changé entre-temps (litige, remise)
@@ -1892,7 +1950,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
       await requireRole(pool, staffId, ["moderator", "support", "admin"]);
       if (!isUuid(reportId)) throw notFound("Signalement");
       const fees = await getFees(); // agent V
-      const refunds: { providerRef: string; amountMinor: number }[] = [];
+      const refunds: string[] = [];
       const jobs: SmsJob[] = [];
       await withTx(pool, async (c) => {
         const r = (await c.query(`select * from reports where id = $1 for update`, [reportId])).rows[0];
@@ -2472,7 +2530,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
         `select id from orders where status = 'in_delivery' and delivery_method = 'courier' and in_delivery_at <= $1 order by in_delivery_at limit 200`, [ts(at - fees.courierStaleMs)])).rows.map((r) => r.id as string);
       let n = 0;
       for (const id of ids) {
-        let refund: { providerRef: string; amountMinor: number } | null = null;
+        let refund: string | null = null;
         const done = await withTx(pool, async (c) => {
           const order = await loadOrder(c, id, true);
           if (order.status !== "in_delivery") return false; // reçu, signalé perdu ou annulé entre-temps
@@ -2539,14 +2597,51 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
     // ---- fin agent U
   };
 
-  async function refundAtProvider(r: { providerRef: string; amountMinor: number }) {
-    try {
-      await provider.refund(r);
-    } catch (e) {
-      // L'écriture comptable est déjà faite : on garde une trace pour que l'exploitation relance le remboursement chez le PSP.
-      console.error("[refund] échec chez le fournisseur", (e as Error).message);
-      await pool.query(`insert into audit_log (action, target_type, meta) values ('refund_failed', 'payment', $1)`, [JSON.stringify(r)]).catch(() => undefined);
+  // ---- remboursements chez le fournisseur
+  /** Même transaction que l'écriture comptable. `next_attempt_at` : reprise par la tâche planifiée si le serveur s'arrête avant l'envoi. */
+  async function queueRefundTx(c: Client, pay: Row): Promise<string> {
+    const at = now();
+    return (await c.query(`insert into refunds (payment_id, amount_minor, currency, created_at, next_attempt_at) values ($1,$2,$3,$4,$5) returning id`,
+      [pay.id, pay.amount_minor, pay.currency, ts(at), ts(at + REFUND_PENDING_GRACE_MS)])).rows[0].id;
+  }
+
+  /**
+   * Envoie UN remboursement. La réservation (`sending`) est atomique : deux relances simultanées n'appellent le fournisseur qu'une fois.
+   * `dueAt` : relance automatique, seulement si l'heure est passée. Retourne null si la ligne n'est pas (ou plus) à envoyer.
+   */
+  async function sendQueuedRefund(id: string, dueAt?: number): Promise<"sent" | "failed" | null> {
+    const at = now();
+    const r = (await pool.query(
+      `update refunds r set status = 'sending', attempts = r.attempts + 1, claimed_at = $2, next_attempt_at = null
+         from payments p
+        where r.id = $1 and p.id = r.payment_id
+          and ((r.status in ('pending','failed') and ($4::timestamptz is null or r.next_attempt_at <= $4)) or (r.status = 'sending' and r.claimed_at <= $3))
+        returning r.id, r.payment_id, r.amount_minor, r.currency, r.attempts, p.provider, p.provider_ref`,
+      [id, ts(at), ts((dueAt ?? at) - REFUND_SENDING_STALE_MS), dueAt === undefined ? null : ts(dueAt)])).rows[0];
+    if (!r) return null;
+    const res = await sendRefund(provider, { id: r.id, provider: r.provider, providerRef: r.provider_ref, amountMinor: r.amount_minor, currency: r.currency });
+    // `attempts` sert de jeton : une réponse tardive n'écrase pas un envoi plus récent.
+    if (res.ok) {
+      await pool.query(`update refunds set status = 'sent', settled_at = $3, failure = null, failure_code = null, uncertain = false where id = $1 and status = 'sending' and attempts = $2`, [id, r.attempts, ts(now())]);
+      return "sent";
     }
+    const next = afterRefundFailure(res.failure, r.attempts, provider.refundIdempotent, now());
+    await withTx(pool, async (c) => {
+      await c.query(`update refunds set status = 'failed', failure = $3, failure_code = $4, uncertain = $5, next_attempt_at = $6 where id = $1 and status = 'sending' and attempts = $2`,
+        [id, r.attempts, res.failure, res.code, next.uncertain, next.nextAttemptAt === null ? null : ts(next.nextAttemptAt)]);
+      await c.query(`insert into audit_log (action, target_type, target_id, meta) values ('refund_failed', 'payment', $1, $2)`,
+        [r.payment_id, JSON.stringify({ refundId: id, providerRef: r.provider_ref, amountMinor: r.amount_minor, currency: r.currency, attempts: r.attempts, failure: res.failure, code: res.code })]);
+    });
+    return "failed";
+  }
+
+  /** Premier envoi, après la transaction : un incident ici ne fait jamais échouer l'action du membre, la ligne reste en file. */
+  async function refundAtProvider(id: string) {
+    await sendQueuedRefund(id).catch((e) => console.error("[refund] envoi interrompu, repris par la tâche planifiée", (e as Error).message));
+  }
+
+  async function refundViewOf(q: Queryable, id: string): Promise<RefundView> {
+    return refundOf((await q.query(`${REFUND_SQL} where r.id = $1`, [id])).rows[0]);
   }
 
   return api;

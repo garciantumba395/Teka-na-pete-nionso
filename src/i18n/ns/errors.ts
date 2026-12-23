@@ -145,6 +145,9 @@ export default defineNamespace({
     mismatch_changed: "La proposition a changé. Recharge la page.",
     mismatch_no_proposal: "Aucune décision n'attend de confirmation.",
     mismatch_pending: "Une décision attend déjà d'être confirmée.",
+    nf_refund: "Remboursement introuvable.",
+    refund_settled: "Ce remboursement est déjà réglé.",
+    refund_busy: "Un envoi est déjà en cours pour ce remboursement. Réessaie dans quelques minutes.",
   },
   en: {
     internal: "Something went wrong. Try again in a moment.",
@@ -285,6 +288,9 @@ export default defineNamespace({
     mismatch_changed: "The proposal has changed. Reload the page.",
     mismatch_no_proposal: "No decision is waiting for confirmation.",
     mismatch_pending: "A decision is already waiting for confirmation.",
+    nf_refund: "Refund not found.",
+    refund_settled: "This refund is already settled.",
+    refund_busy: "This refund is already being sent. Try again in a few minutes.",
   },
   ln: {
     internal: "Likambo ebimi. Meka lisusu sima na mwa ntango.",
@@ -429,5 +435,8 @@ export default defineNamespace({
     mismatch_changed: "Pendekezo limebadilika. Pakia ukurasa upya.",
     mismatch_no_proposal: "Hakuna uamuzi unaosubiri kuthibitishwa.",
     mismatch_pending: "Tayari kuna uamuzi unaosubiri kuthibitishwa.",
+    nf_refund: "Marejesho hayakupatikana.",
+    refund_settled: "Marejesho haya tayari yamekamilika.",
+    refund_busy: "Marejesho haya tayari yanatumwa. Jaribu tena baada ya dakika chache.",
   },
 });

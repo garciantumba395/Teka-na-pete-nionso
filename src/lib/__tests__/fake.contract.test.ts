@@ -17,6 +17,7 @@ defineContract("couche factice", async () => {
     ledger: async () => data.__ledger(),
     pendingEvents: async () => data.__pendingEvents(),
     flush: () => data.__flush(),
+    provider: data.__provider,
     refunds: () => data.__provider.refunds.length,
     sentSms: () => sms.sent,
     settleSms: () => data.__settleSms(),

@@ -21,6 +21,7 @@ Build testé : `a00bebe` (corrections) ; défauts constatés sur le build préc�
 | BUG-014 | S3 | Message ou photo de litige enregistré mais invisible tant que la page n'est pas rafraîchie | F03-E7 | corrigé |
 | BUG-015 | S4 | Fenêtre de réclamation parfois plus longue de 1 ms (heure lue deux fois) | F10-H2, contrat (deux couches) | corrigé |
 | BUG-016 | S2 | Le serveur s'arrête si PostgreSQL coupe une connexion inactive (redémarrage, bascule) | test PG dédié | corrigé |
+| BUG-017 | S1 | Remboursement refusé (`ok: false`) ignoré sans trace, ou perdu si le serveur s'arrête avant l'appel : l'acheteur n'est jamais remboursé | RF-H1, RF-E1 | corrigé |
 
 **Aucun S1 ouvert. Aucun défaut ouvert.**
 

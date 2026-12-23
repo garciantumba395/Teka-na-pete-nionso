@@ -30,6 +30,8 @@ export const JOBS = {
   /** Retire les annonces masquées dont le délai de correction est passé sans renvoi en vérification. */
   remove_expired_hidden_listings: async (o?: JobOptions) => ({ removed: await getData().removeExpiredHiddenItems(o) }),
   // ---- fin agent V
+  /** Relance les remboursements refusés, sans réponse ou jamais envoyés. Après les tâches qui remboursent. */
+  retry_refunds: async (o?: JobOptions) => getData().retryDueRefunds(o),
   /** Supprime les notifications lues depuis plus de 90 jours (quotidienne). */
   purge_old_notifications: async () => ({ purged: await getData().purgeOldNotifications() }),
 } as const;

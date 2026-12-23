@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { REFUND_PENDING_GRACE_MS, REFUND_SENDING_STALE_MS } from "../refunds";
 import { seedId as S } from "../data/ids";
 import { applyMigrations } from "../data/pg/migrate";
 import { createPool } from "../data/pg/pool";
@@ -286,6 +287,65 @@ suite("PostgreSQL : comportements propres à la base", () => {
     await env.pool.query(`update settings set value = jsonb_set(value, '{sameCity,CDF}', '777700') where key = 'shipping_grid'`);
     await env.pool.query(sql);
     expect((await env.pool.query(`select value #> '{sameCity,CDF}' as v from settings where key = 'shipping_grid'`)).rows[0].v).toBe(777_700);
+  });
+
+  it("arrêt du serveur : un remboursement jamais envoyé, ou coupé pendant l'envoi, est repris", async () => {
+    const o = await paid("0837000001");
+    await data.cancelOrder(o.order.id, o.seller.id);
+    const support = S("user-support-1");
+    // état exact laissé par un arrêt entre la transaction et l'appel au fournisseur
+    env.provider.refunds.length = 0;
+    await env.pool.query(`update refunds set status = 'pending', attempts = 0, claimed_at = null, settled_at = null, next_attempt_at = created_at + interval '2 minutes'`);
+    expect((await data.listRefundIssues(support)).open).toEqual([]);
+    env.advance(REFUND_PENDING_GRACE_MS);
+    expect((await data.listRefundIssues(support)).open).toMatchObject([{ status: "pending", attempts: 0, uncertain: false }]);
+    expect(await data.retryDueRefunds()).toEqual({ sent: 1, failed: 0 });
+    expect(env.refunds()).toBe(1);
+    // arrêt pendant l'appel : l'envoi est bloqué « en cours »
+    const cut = () => env.pool.query(`update refunds set status = 'sending', claimed_at = $1, settled_at = null, next_attempt_at = null`, [new Date(env.now())]);
+    await cut();
+    const { id } = (await env.pool.query(`select id from refunds`)).rows[0];
+    await expect(data.retryRefund(support, id)).rejects.toMatchObject({ code: "REFUND_BUSY" });
+    await expect(data.settleRefundManually(support, id, "Fait à la main")).rejects.toMatchObject({ code: "REFUND_BUSY" });
+    env.advance(REFUND_SENDING_STALE_MS);
+    expect((await data.listRefundIssues(support)).open).toMatchObject([{ failure: "interrupted", uncertain: true }]);
+    expect(await data.retryDueRefunds()).toEqual({ sent: 1, failed: 0 });
+    expect(env.refunds()).toBe(1); // même clé : pas de second versement
+    env.provider.refundIdempotent = false;
+    await cut();
+    env.advance(REFUND_SENDING_STALE_MS);
+    expect(await data.retryDueRefunds()).toEqual({ sent: 0, failed: 0 });
+    expect((await data.listRefundIssues(support)).open).toMatchObject([{ status: "failed", failure: "interrupted", uncertain: true, nextAttemptAt: null }]);
+    expect(env.refunds()).toBe(1);
+  });
+
+  it("remboursement : écrit dans la même transaction que la compta ; un autre fournisseur n'est jamais appelé", async () => {
+    const o = await paid("0837000003");
+    await env.pool.query(`create function refuse_refund() returns trigger language plpgsql as $f$ begin raise exception 'panne simulée'; end $f$`);
+    await env.pool.query(`create trigger refuse_refund before insert on refunds for each row execute function refuse_refund()`);
+    try {
+      const before = (await env.ledger()).length;
+      await expect(data.cancelOrder(o.order.id, o.seller.id)).rejects.toThrow();
+      expect((await env.ledger()).length).toBe(before);
+      expect((await data.getOrder(o.order.id, o.buyer.id)).status).toBe("paid");
+    } finally {
+      await env.pool.query(`drop trigger refuse_refund on refunds`);
+      await env.pool.query(`drop function refuse_refund()`);
+    }
+    await env.pool.query(`update payments set provider = 'ancien' where order_id = $1`, [o.order.id]);
+    await data.cancelOrder(o.order.id, o.seller.id);
+    expect(env.refunds()).toBe(0);
+    expect((await data.listRefundIssues(S("user-support-1"))).open).toMatchObject([{ failure: "refused", failureCode: "OTHER_PROVIDER" }]);
+  });
+
+  it("migration 0019 : les échecs déjà journalisés sont repris, à vérifier avant toute relance", async () => {
+    const o = await paid("0837000005");
+    await data.cancelOrder(o.order.id, o.seller.id);
+    const pay = (await env.pool.query(`select id, provider_ref, amount_minor from payments where order_id = $1`, [o.order.id])).rows[0];
+    await env.pool.query(`insert into audit_log (action, target_type, meta) values ('refund_failed', 'payment', $1), ('refund_failed', 'payment', $1)`, [JSON.stringify({ providerRef: pay.provider_ref, amountMinor: pay.amount_minor })]);
+    await env.pool.query(`drop table refunds`);
+    await env.pool.query(readFileSync(join(MIGRATIONS, "0019_refunds.sql"), "utf8"));
+    expect((await data.listRefundIssues(S("user-support-1"))).open).toMatchObject([{ orderId: o.order.id, amountMinor: pay.amount_minor, uncertain: true, nextAttemptAt: null, attempts: 1 }]);
   });
 
   it("migration 0016 : les écarts déjà journalisés sont repris, un par opération, avec le dernier montant", async () => {

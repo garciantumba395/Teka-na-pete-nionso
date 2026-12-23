@@ -1,5 +1,6 @@
 import type { CourierFeeMode } from "../fees";
 import type { MismatchOutcome, MismatchReview, PaymentMismatch } from "../mismatch";
+import type { RefundView } from "../refunds";
 import type {
   Area,
   CourierDue,
@@ -205,6 +206,14 @@ export interface DataLayer {
   resolvePaymentMismatch(staffId: string, mismatchId: string, input: { outcome: MismatchOutcome; note: string }): Promise<PaymentMismatch>;
   /** Seconde personne : confirme la proposition (l'argent bouge à ce moment) ou la refuse. Son auteur peut la retirer, jamais la confirmer. */
   reviewPaymentMismatch(staffId: string, mismatchId: string, review: MismatchReview): Promise<PaymentMismatch>;
+  /** Assistance : remboursements que le fournisseur n'a pas exécutés, et ceux réglés récemment après un incident. */
+  listRefundIssues(staffId: string): Promise<{ open: RefundView[]; closed: RefundView[] }>;
+  /** Renvoie le remboursement au fournisseur maintenant. Le résultat (envoyé ou encore en échec) est dans `status`. */
+  retryRefund(staffId: string, refundId: string): Promise<RefundView>;
+  /** Note un remboursement fait à la main chez le fournisseur : plus aucune relance. Ne verse rien. */
+  settleRefundManually(staffId: string, refundId: string, note: string): Promise<RefundView>;
+  /** Tâche planifiée : envoie les remboursements en attente dont l'heure de relance est passée. */
+  retryDueRefunds(o?: { at?: number }): Promise<{ sent: number; failed: number }>;
 
   // ---- agent G : frais de livraison par coursier
   /** Mode courant : `seller` (le vendeur règle le coursier) ou `platform` (la plateforme règle). */

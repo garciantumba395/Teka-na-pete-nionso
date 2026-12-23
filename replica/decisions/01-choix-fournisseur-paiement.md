@@ -106,7 +106,7 @@ Fichier : src/lib/payments/provider.ts:26-37. Le métier ne connaît que ceci ; 
 | `name` (lecture seule) | — | chaîne | partout | stockée dans `payments.provider`, `payouts.provider`, `webhook_events.provider` ; **ne pas la changer après le lancement sans plan de migration** |
 | `initiateCollection(req)` | `orderId, paymentId, amountMinor, currency, method, msisdn, idempotencyKey` (provider.ts:7-15) | `{ providerRef }` | pg/data.ts:932, **hors transaction** | l'abonné valide sur son téléphone ; résultat final par webhook. Exception → paiement `failed` (PROVIDER_ERROR), HTTP 502 « PSP_UNAVAILABLE » (data.ts:935-938) |
 | `initiatePayout(req)` | `payoutId, amountMinor, currency, method, msisdn, idempotencyKey` (provider.ts:17-24) | `{ providerRef }` | data.ts:1579 | résultat final par webhook `payout.*` |
-| `refund({providerRef, amountMinor})` | référence de l'**encaissement** et montant | `{ ok }` | `refundAtProvider` (data.ts:1783) | **pas de devise ni de motif dans la signature**. Une exception est seulement journalisée dans `audit_log` (`refund_failed`) : **aucune relance automatique** (backend.md, risque 4) ; la valeur `ok` retournée n'est pas lue |
+| `refund({providerRef, amountMinor})` | référence de l'**encaissement** et montant | `{ ok }` | `refundAtProvider` (data.ts:1783) | reçoit aussi `currency` et `idempotencyKey` (la même à chaque relance). `ok: false` = refus clair ; exception = issue inconnue. File `refunds`, relance automatique et écran `/staff/refunds`. **À demander au fournisseur** : garantit-il qu'une même clé ne rembourse qu'une fois ? Si non, `refundIdempotent = false` : un envoi sans réponse n'est jamais relancé sans vérification humaine |
 | `getCollection?(providerRef)` (optionnelle) | référence | `pending \| succeeded \| failed` + `failureCode?` | rapprochement (data.ts:664-665) | sans elle, seul le rapprochement quotidien rattrape un webhook perdu |
 
 **Unités** : montants en **unités mineures entières** (cents USD, centimes de franc). L'adaptateur convertit si le PSP travaille autrement.
@@ -156,9 +156,9 @@ D'abord contre le bac à sable, puis contre le compte réel avec des montants mi
 | R1 | **Succès**, chaque opérateur × chaque devise proposée | commande → paiement → valider | commande « payée », séquestre = total, vendeur notifié, un seul `webhook_events` traité |
 | R2 | **Refus** (solde insuffisant) | numéro de test « refus » | paiement `failed` avec code, commande toujours payable, aucune écriture au grand livre |
 | R3 | Abonné qui ne valide pas | laisser expirer | rapprochement → `failed` ; commande expirée à 15 min ; articles libérés |
-| R4 | **Paiement tardif** | valider **après** expiration de la commande | remboursement automatique (data.ts:1119) ; `payments.status = refunded` ; appel `refund` réussi chez le PSP (sinon ligne `refund_failed`) |
+| R4 | **Paiement tardif** | valider **après** expiration de la commande | remboursement automatique (data.ts:1119) ; `payments.status = refunded` ; appel `refund` réussi chez le PSP (sinon ligne dans `refunds`, statut `failed`) |
 | R5 | **Remboursement** sur annulation ou litige | payer, annuler (ou litige gagné par l'acheteur) | argent rendu au payeur, grand livre équilibré (requête 1 de backend.md vide) |
-| R6 | Remboursement refusé par le PSP | simuler une erreur | ligne `refund_failed` dans `audit_log` ; procédure manuelle écrite |
+| R6 | Remboursement refusé par le PSP | simuler une erreur | ligne `failed` dans `refunds`, visible sur `/staff/refunds`, relancée par `retry_refunds` |
 | R7 | **Webhook rejoué** (même `eventId`, 2 à 5 fois) | rejouer depuis le tableau de bord du PSP | `duplicate: true`, aucun second effet |
 | R8 | **Webhook hors ordre** | `failed` après `succeeded` ; événement arrivé avant `provider_ref` | succès non écrasé ; événement précoce → 409 puis accepté au rejeu |
 | R9 | Signature invalide, absente, corps modifié, rejeu ancien | requêtes forgées | 401, aucun effet, aucune donnée personnelle dans les journaux |

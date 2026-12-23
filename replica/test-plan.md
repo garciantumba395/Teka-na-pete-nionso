@@ -258,6 +258,10 @@ Deux exécutions : **couche factice** (`npm run test:e2e`) et **PostgreSQL** (`n
 | Paiement | N | montant ou devise différents ou absents : commande non payée, retrait non soldé, écart journalisé | contrat ×2 + unitaires |
 | PM-H1, H2, N1 | H/N | écran des écarts de paiement : liste, saisie contrôlée, décision unique ; retrait non versé rendu au membre ; membre et modération refusés ; décisions et webhook simultanés | e2e + contrat ×2 + PG |
 | PM-H3 | H/N | retrait de 100 $ ou plus : proposition sans effet, auteur empêché de confirmer, refus motivé, confirmation par une autre personne ; confirmations, refus et webhook simultanés | e2e + contrat ×2 + PG |
+| RF-H1 | H | remboursement refusé : visible par l'assistance, relancé, encore refusé, puis accepté | e2e + contrat ×2 |
+| RF-H2 | H | remboursé à la main : justification et confirmation obligatoires, une seule fois, aucun versement | e2e + contrat ×2 |
+| RF-N1 | N | membre et modération : page et API introuvables ; saisie invalide | e2e + contrat ×2 |
+| RF-E1 | E | réponse perdue, relances simultanées, fournisseur sans anti-doublon, arrêt du serveur avant ou pendant l'envoi : jamais deux versements | contrat ×2 + PG |
 | F03-E7 | E | réseau lent : message et preuve de litige affichés dès l'accord du serveur, une seule fois | e2e |
 | Poids | N | aucun composant du navigateur n'importe un catalogue de textes | unitaire |
 

@@ -22,7 +22,7 @@ export default async function StaffPage() {
   const { t, locale } = await getT(me.lang);
   const data = getData();
   const canDispute = ["support", "admin"].includes(me.role ?? "member");
-  const [reports, disputes, reviews, mismatches] = await Promise.all([data.listReports(me.id), canDispute ? data.listOpenDisputes(me.id) : Promise.resolve([]), canDispute ? data.listHiddenItemReviews(me.id) : Promise.resolve([]), canDispute ? data.listPaymentMismatches(me.id).then((m) => m.open.length) : Promise.resolve(0)]);
+  const [reports, disputes, reviews, mismatches, refunds] = await Promise.all([data.listReports(me.id), canDispute ? data.listOpenDisputes(me.id) : Promise.resolve([]), canDispute ? data.listHiddenItemReviews(me.id) : Promise.resolve([]), canDispute ? data.listPaymentMismatches(me.id).then((m) => m.open.length) : Promise.resolve(0), canDispute ? data.listRefundIssues(me.id).then((r) => r.open.length) : Promise.resolve(0)]);
   return (
     <div className="narrow-wide" style={{ maxWidth: "var(--layout-content-max)", margin: "0 auto" }}>
       <AppBar title={t("staff.title")} back="/me" />
@@ -91,6 +91,7 @@ export default async function StaffPage() {
         {canDispute && <p><Link href="/staff/banned">{t("staff.banned_link")}</Link></p>}
         {/* ---- fin agent V */}
         {canDispute && <p><Link href="/staff/payment-mismatches">{t("staff.mm_link", { n: mismatches })}</Link></p>}
+        {canDispute && <p><Link href="/staff/refunds">{t("staff.rf_link", { n: refunds })}</Link></p>}
         {canDispute && <p><Link href="/staff/courier-fees">{t("staff.courier_fees_link")}</Link></p>}
         <p><Link href="/staff/rules">{t("staff.rules_link")}</Link></p>
       </div>

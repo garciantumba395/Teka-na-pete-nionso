@@ -73,6 +73,7 @@ Liste **exacte** des tâches (src/lib/jobs.ts:15-26), et celle attendue par le t
 | --- | --- | --- | --- |
 | `expire_unpaid_orders` | expire les commandes non payées au bout de 15 min et libère les articles | toutes les 5 minutes | — |
 | `reconcile_pending_payments` | interroge le PSP pour les paiements « initiés » ou « en attente » de plus de 2 min ; abandonne ceux sans référence (`PROVIDER_TIMEOUT`) | toutes les 5 minutes | 200 paiements (data.ts:655-658) |
+| `retry_refunds` | relance les remboursements refusés, sans réponse ou jamais envoyés (après 5 min, 30 min, 2 h, 12 h, 24 h) | toutes les 5 minutes | 50 remboursements |
 | `send_order_reminders` | envoie les rappels et signale les expirations aux membres (acheteur prévenu à mi-délai, avant la libération automatique) | toutes les heures | — |
 | `refund_unhanded_orders` | rembourse les commandes payées jamais remises après 7 jours (PLACEHOLDER) | toutes les heures | — |
 | `release_delivered_orders` | libère au vendeur les livraisons par coursier dont les 48 h de réclamation sont écoulées, sans litige | toutes les 15 à 30 minutes | 200 commandes (data.ts:1741-1742) |
@@ -88,7 +89,7 @@ Remarques :
 - Les tâches doivent pouvoir se chevaucher sans danger (les écritures sont verrouillées et revérifiées, data.ts:1745-1747), mais ne pas lancer deux ordonnanceurs en parallèle par prudence.
 - Un retard de `reconcile_pending_payments` prolonge l'attente des acheteurs dont le webhook a été perdu.
 
-- [ ] 7 tâches programmées (ou `all` toutes les 5 minutes, si l'on accepte que les purges tournent aussi souvent)
+- [ ] 10 tâches programmées (ou `all` toutes les 5 minutes, si l'on accepte que les purges tournent aussi souvent)
 - [ ] Alerte « tâche non exécutée depuis ______ minutes »
 - [ ] Test : appel sans secret = 401 ; avec secret = 200 et JSON `{job, result}`
 - [ ] Si l'ordonnanceur est un tiers : le secret n'apparaît pas dans ses journaux
@@ -141,7 +142,7 @@ commit;
   1. grand livre non équilibré (doit retourner 0 ligne) ;
   2. paiements bloqués depuis plus de 15 minutes ;
   3. commandes payées sans remise associée ;
-  4. remboursements refusés par le PSP (`audit_log.action = 'refund_failed'`) : **relancer à la main**, aucune relance automatique ;
+  4. remboursements refusés par le PSP (table `refunds`, écran `/staff/refunds`) : relancés automatiquement 5 fois, puis à traiter par l'assistance ;
   4 bis. écarts de montant non traités (`payment_mismatches`, écran `/staff/payment-mismatches`) ;
   5. rapprochement du compte `psp_clearing` avec le solde chez le PSP (quotidien).
 - [ ] Alerte de dépense SMS et plafond global (décision 2, §7) : **non codés**

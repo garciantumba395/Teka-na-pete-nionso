@@ -215,3 +215,12 @@ Même méthode que la tranche 3 : copies de travail isolées, un brief commun (`
 - **1 $ = 2 350 FC**, fixé par le porteur du projet (2 800 FC auparavant, provisoire). Une seule constante : `USD_CDF_RATE` ; la couche factice avait encore une copie en dur, retirée.
 - Le taux ne convertit aucun paiement : une commande se paie dans la devise de l'annonce.
 - **Tarifs en francs alignés** sur ce taux : ils se calculent depuis le montant en dollars (`atRate`, `src/lib/fees.ts`). **Migration 0018** : met à jour les anciennes valeurs en base, garde celles que l'équipe a changées. Si le taux change, `settings` est à mettre à jour aussi.
+
+### Remboursements refusés : écran et relance (2026-12-23)
+
+- **Migration 0019**, table `refunds` : chaque remboursement y est écrit dans la même transaction que la compta, puis envoyé. Un arrêt du serveur ne le perd plus.
+- **Relance automatique** (`retry_refunds`) après 5 min, 30 min, 2 h, 12 h et 24 h, puis l'assistance décide.
+- **Pas de double versement** : même clé à chaque envoi, réservation atomique avant l'appel. Sans garantie anti-doublon du fournisseur (`refundIdempotent = false`), un envoi sans réponse attend une vérification humaine.
+- **Écran `/staff/refunds`** (support, admin) : relancer, ou noter un remboursement fait à la main avec justification.
+- Limites : une seule personne suffit pour noter un remboursement manuel, quel que soit le montant ; l'acheteur n'est pas prévenu du retard ; un remboursement accepté puis annulé plus tard par le fournisseur n'est pas détecté (dépend de ses notifications).
+- Fournisseur factice : un numéro en `8099` paie, puis son remboursement est refusé deux fois avant d'être accepté.

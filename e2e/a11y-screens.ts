@@ -129,6 +129,12 @@ export function defineA11y(label: string) {
       await apiPay(buyer.request, wrong, "0821009099");
       await expect.poll(async () => ((await (await staff.request.get("/api/v1/staff/payment-mismatches")).json()).open as { orderId: string }[]).some((m) => m.orderId === wrong), { timeout: 10_000 }).toBe(true);
       await check("Écarts de paiement (assistance, erreur de saisie)", staff.page, "/staff/payment-mismatches", async () => { await staff.page.getByRole("button", { name: "Clôturer l'écart" }).first().click(); await staff.page.getByRole("alert").filter({ hasText: "Choisis une décision." }).waitFor(); });
+      // remboursement refusé : le numéro « 8099 » paie, puis le fournisseur factice refuse le remboursement
+      const refused = await apiOrder(buyer.request, (await apiListing(seller.request)).id);
+      await apiPay(buyer.request, refused, "0821008099");
+      await expect.poll(async () => (await (await buyer.request.get(`/api/v1/orders/${refused}/payment`)).json()).payment?.status, { timeout: 10_000 }).toBe("succeeded");
+      await seller.request.post(`/api/v1/orders/${refused}/cancel`);
+      await check("Remboursements refusés (assistance, saisie)", staff.page, "/staff/refunds", async () => { await staff.page.getByRole("button", { name: "Déjà remboursé à la main" }).first().click(); });
       // ---- agent V : membres bloqués, annonce masquée et sa correction
       await check("Membres bloqués (assistance)", staff.page, "/staff/banned");
       const masked = await apiListing(seller.request);
