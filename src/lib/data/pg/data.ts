@@ -10,7 +10,7 @@ import {
   assertBalanced, courierSettleEntries, holdEntries, payoutFailedEntries, payoutPaidEntries, payoutRequestEntries, refundEntries,
   releaseEntries, type NewEntry,
 } from "../../ledger";
-import { USD_CDF_PLACEHOLDER } from "../../money";
+import { USD_CDF_RATE } from "../../money";
 import { cleanFollowValue, followKey, followLimitError, FOLLOW_MAX, FOR_YOU_MAX, type Follows } from "../../discovery";
 import { cleanLine } from "../../text";
 import { allowedOutcomes, checkMismatchConfirm, checkMismatchDecision, checkMismatchNote, MISMATCH_CLOSED_LIMIT, needsSecondApproval, noProposal, proposalPending, type MismatchKind, type MismatchOutcome, type PaymentMismatch } from "../../mismatch";
@@ -961,13 +961,13 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
       if (q.brand) where.push(`unaccent(lower(coalesce(i.brand, ''))) like ${p(`%${likeEscape(norm(q.brand))}%`)} escape '\\'`);
       if (q.sizeLabel) where.push(`unaccent(lower(coalesce(i.size_label, ''))) = ${p(norm(q.sizeLabel))}`);
       if (q.conditions?.length) where.push(`i.condition = any(${p(q.conditions)}::text[])`);
-      const usd = `(case when i.currency = 'USD' then i.price_minor else round(i.price_minor / ${USD_CDF_PLACEHOLDER}.0) end)`;
+      const usd = `(case when i.currency = 'USD' then i.price_minor else round(i.price_minor / ${USD_CDF_RATE}.0) end)`;
       if (q.minPriceUsdMinor != null) where.push(`${usd} >= ${p(q.minPriceUsdMinor)}`);
       if (q.maxPriceUsdMinor != null) where.push(`${usd} <= ${p(q.maxPriceUsdMinor)}`);
       let distSql = "null::float8";
       let order = RECENT_ORDER;
       // agent H : tri choisi. Prix comparé en centimes de FC sans arrondi (même taux que le filtre) ; départage : plus récent puis id.
-      const priceKey = `(case when i.currency = 'USD' then i.price_minor * ${USD_CDF_PLACEHOLDER} else i.price_minor end)`;
+      const priceKey = `(case when i.currency = 'USD' then i.price_minor * ${USD_CDF_RATE} else i.price_minor end)`;
       const sortOrder = q.sort === "price_asc" ? `${priceKey} asc, ${RECENT_ORDER}` : q.sort === "price_desc" ? `${priceKey} desc, ${RECENT_ORDER}`
         : q.sort === "favourites" ? `fav_count desc, ${RECENT_ORDER}` : null;
       const viewer = p(q.viewerId && isUuid(q.viewerId) ? q.viewerId : null);

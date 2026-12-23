@@ -20,6 +20,7 @@ Build testé : `a00bebe` (corrections) ; défauts constatés sur le build préc�
 | BUG-013 | S3 | `seed-demo` ne se protégeait que par `NODE_ENV` | pg.specific « données de démonstration » | corrigé (22 déc.) |
 | BUG-014 | S3 | Message ou photo de litige enregistré mais invisible tant que la page n'est pas rafraîchie | F03-E7 | corrigé |
 | BUG-015 | S4 | Fenêtre de réclamation parfois plus longue de 1 ms (heure lue deux fois) | F10-H2, contrat (deux couches) | corrigé |
+| BUG-016 | S2 | Le serveur s'arrête si PostgreSQL coupe une connexion inactive (redémarrage, bascule) | test PG dédié | corrigé |
 
 **Aucun S1 ouvert. Aucun défaut ouvert.**
 
@@ -105,6 +106,11 @@ Correction : l'écran affiche la liste que l'API renvoyait déjà. Découvert pa
 - Gravité : **S4**, sans effet visible. Date de livraison et date de libération étaient calculées sur deux lectures de l'heure ; même correction pour la création de commande.
 
 ---
+
+### BUG-016 : arrêt du serveur quand PostgreSQL coupe une connexion inactive
+
+Trouvé par un échec intermittent du nettoyage d'un test de migration. Le groupe de connexions (`src/lib/data/pg/pool.ts`) n'avait aucun écouteur d'erreur : une connexion inactive coupée par la base devient une erreur non gérée, et Node arrête le processus.
+Correction : la perte est journalisée (`[pg] connexion inactive perdue`), la requête suivante ouvre une nouvelle connexion. Test : la base coupe la connexion, l'application répond encore.
 
 ## À vérifier (non reproduit, pas des défauts)
 

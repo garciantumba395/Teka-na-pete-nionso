@@ -39,7 +39,8 @@ describe("money", () => {
   });
   it("convertit en USD pour le plafond", () => {
     expect(toUsdMinor(5000, "USD")).toBe(5000);
-    expect(toUsdMinor(2800 * 100, "CDF")).toBe(100);
+    expect(toUsdMinor(2350 * 100, "CDF")).toBe(100);
+    expect(toUsdMinor(235_000 * 100, "CDF")).toBe(10_000); // seuil de double validation : 235 000 FC = 100 $
   });
 });
 
@@ -171,7 +172,8 @@ describe("validation d'annonce", () => {
   });
   it("applique le plafond de valeur dans les deux devises", () => {
     expect(validateListing({ ...ok, priceMinor: 100_001 }, cats).priceMinor).toMatch(/maximum/);
-    expect(validateListing({ ...ok, currency: "CDF", priceMinor: 2800 * 100_001 }, cats).priceMinor).toMatch(/maximum/);
+    expect(validateListing({ ...ok, currency: "CDF", priceMinor: 2350 * 100_002 }, cats).priceMinor).toMatch(/maximum/);
+    expect(validateListing({ ...ok, currency: "CDF", priceMinor: 2350 * 100_000 }, cats).priceMinor).toBeUndefined(); // 2 350 000 FC = 1 000 $ : au plafond, accepté
     expect(validateListing({ ...ok, currency: "CDF", priceMinor: 3_500_000 }, cats)).toEqual({});
   });
   it("exige des francs entiers et au plus 20 photos", () => {

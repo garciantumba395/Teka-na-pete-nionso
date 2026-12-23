@@ -28,7 +28,7 @@ import { checkListingText, defaultCompiledRules, DEFAULT_RULES, publicRule } fro
 import { CONDITIONS, validateListing, type ListingInput } from "../validation";
 import type { DataLayer } from "./types";
 import { cleanFollowValue, followKey, followLimitError, FOLLOW_MAX, FOR_YOU_MAX, priceSortKey, type FollowKind } from "../discovery";
-import { USD_CDF_PLACEHOLDER } from "../money";
+import { USD_CDF_RATE } from "../money";
 import { cleanLine } from "../text";
 import { allowedOutcomes, checkMismatchConfirm, checkMismatchDecision, checkMismatchNote, MISMATCH_CLOSED_LIMIT, needsSecondApproval, noProposal, proposalPending, type MismatchKind, type MismatchOutcome, type PaymentMismatch } from "../mismatch";
 import { seedAreas, seedCategories, seedItems, seedUsers } from "./seed";
@@ -805,7 +805,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
         if (q.brand && !norm(it.brand ?? "").includes(norm(q.brand))) return false;
         if (q.sizeLabel && norm(it.sizeLabel ?? "") !== norm(q.sizeLabel)) return false;
         if (q.conditions?.length && !q.conditions.includes(it.condition)) return false;
-        const usd = it.currency === "USD" ? it.priceMinor : Math.round(it.priceMinor / 2800);
+        const usd = it.currency === "USD" ? it.priceMinor : Math.round(it.priceMinor / USD_CDF_RATE);
         if (q.minPriceUsdMinor != null && usd < q.minPriceUsdMinor) return false;
         if (q.maxPriceUsdMinor != null && usd > q.maxPriceUsdMinor) return false;
         if (q.radiusKm != null && from) {
@@ -816,7 +816,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       });
       // Départage commun à tous les tris : plus récent d'abord, puis identifiant décroissant (pagination stable).
       const recent = (a: Item, b: Item) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0) || (b.createdAt - a.createdAt) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
-      const key = (it: Item) => priceSortKey(it.priceMinor, it.currency, USD_CDF_PLACEHOLDER);
+      const key = (it: Item) => priceSortKey(it.priceMinor, it.currency, USD_CDF_RATE);
       if (q.sort === "price_asc") list.sort((a, b) => key(a) - key(b) || recent(a, b));
       else if (q.sort === "price_desc") list.sort((a, b) => key(b) - key(a) || recent(a, b));
       else if (q.sort === "favourites") list.sort((a, b) => favCount(b.id) - favCount(a.id) || recent(a, b));

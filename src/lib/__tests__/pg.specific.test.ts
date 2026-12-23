@@ -79,6 +79,22 @@ suite("PostgreSQL : comportements propres à la base", () => {
     }
   });
 
+  it("connexion inactive coupée par la base (redémarrage, bascule) : l'application continue, sans erreur non gérée", async () => {
+    const admin = createPool(TEST_URL!);
+    const app = createPool(TEST_URL!);
+    try {
+      const pid = (await app.query(`select pg_backend_pid() as p`)).rows[0].p;
+      const cut = new Promise((r) => app.once("remove", r));
+      await admin.query(`select pg_terminate_backend($1)`, [pid]);
+      await cut;
+      expect((await app.query(`select 1 as un`)).rows[0].un).toBe(1);
+      expect(app.listenerCount("error")).toBeGreaterThan(0); // sans écouteur, Node arrête le processus
+    } finally {
+      await app.end();
+      await admin.end();
+    }
+  });
+
   it("secrets : le jeton de session et le code SMS ne sont jamais stockés en clair", async () => {
     const u = await signup("0831000001", "Secret");
     const { token } = await data.createSession(u.id);
@@ -232,18 +248,18 @@ suite("PostgreSQL : comportements propres à la base", () => {
       const ref = `ref-double-${i}`;
       const { rows: [po] } = await env.pool.query(
         `insert into payouts (user_id, amount_minor, fee_minor, currency, method, msisdn, status, provider, provider_ref, idempotency_key)
-         values ($1, 28000000, 280000, 'CDF', 'mpesa', '+243810000001', 'processing', 'fake', $2, $2) returning id`, [S("user-marie"), ref]);
+         values ($1, 23500000, 235000, 'CDF', 'mpesa', '+243810000001', 'processing', 'fake', $2, $2) returning id`, [S("user-marie"), ref]);
       const ev = { type: "payout.succeeded" as const, providerRef: ref, currency: "CDF" as const };
       await data.handleProviderEvent({ ...ev, eventId: `${ref}-faux`, amountMinor: 100 });
       const m = (await data.listPaymentMismatches(a)).open.find((x) => x.targetId === po.id)!;
-      expect(m.needsSecond).toBe(true); // 280 000 FC = 100 $ au taux de l'application
+      expect(m.needsSecond).toBe(true); // 235 000 FC = 100 $ au taux de l'application
       await data.resolvePaymentMismatch(a, m.id, { outcome: "payout_failed", note: "Non versé, vérifié" });
       if (i === 0) await expect(env.pool.query(`update payment_mismatches set outcome = 'payout_failed', note = 'x', resolved_at = now(), resolved_by = $2 where id = $1`, [m.id, a])).rejects.toThrow(/payment_mismatches_two_people/);
       const res = await Promise.allSettled([
         data.reviewPaymentMismatch(b, m.id, { action: "confirm", outcome: "payout_failed" }),
         data.reviewPaymentMismatch(c, m.id, { action: "confirm", outcome: "payout_failed" }),
         data.reviewPaymentMismatch(c, m.id, { action: "reject", note: "Pas d'accord" }),
-        data.handleProviderEvent({ ...ev, eventId: `${ref}-bon`, amountMinor: 28_000_000 }),
+        data.handleProviderEvent({ ...ev, eventId: `${ref}-bon`, amountMinor: 23_500_000 }),
       ]);
       expect(res[3].status).toBe("fulfilled");
       for (const r of res) if (r.status === "rejected") expect(r.reason.code).toBe("INVALID_STATE");

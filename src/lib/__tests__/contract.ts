@@ -2904,7 +2904,7 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
       });
 
       describe("tri de la recherche", () => {
-        // Prix en dollars équivalents (1 USD = 2 800 FC) : 8 $ < 12,50 $ (35 000 FC) < 15 $ < 20 $ (56 000 FC) < 25 $.
+        // Prix en dollars équivalents (1 USD = 2 350 FC) : 8 $ < 14,89 $ (35 000 FC) < 15 $ < 23,83 $ (56 000 FC) < 25 $.
         async function mixed() {
           const seller = await signup("0811000420", "Vendeur Tri");
           const make = async (n: string, priceMinor: number, currency: "USD" | "CDF") => {

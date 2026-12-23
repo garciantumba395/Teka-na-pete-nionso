@@ -209,3 +209,8 @@ Même méthode que la tranche 3 : copies de travail isolées, un brief commun (`
 - Si le fournisseur règle le retrait pendant l'attente, la proposition tombe et l'écart se clôt en « réglé depuis ».
 - **Migration 0017** : colonnes de proposition, et contrainte de base qui interdit la même personne aux deux étapes. API : `POST …/{id}/review`.
 - Seuil modifiable sans redéployer : `settings.mismatch_review_usd_minor`. Il faut au moins deux comptes support ou administration.
+
+### Taux de change (2026-12-23)
+
+- **1 $ = 2 350 FC**, fixé par le porteur du projet (2 800 FC auparavant, provisoire). Une seule constante : `USD_CDF_RATE` ; la couche factice avait encore une copie en dur, retirée.
+- Le taux ne convertit aucun paiement : une commande se paie dans la devise de l'annonce.

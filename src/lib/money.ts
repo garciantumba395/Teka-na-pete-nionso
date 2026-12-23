@@ -39,9 +39,9 @@ export function parseMoneyInput(raw: string, currency: Currency): number | null 
   return Math.round(value * 100);
 }
 
-/** Taux USD -> CDF. PLACEHOLDER : à remplacer par la tâche refresh_exchange_rates (table exchange_rates). */
-export const USD_CDF_PLACEHOLDER = 2800;
+/** Taux USD -> CDF : 2 350 FC pour 1 $, fixé par le porteur du projet le 23/12/2026. Fixe : à mettre à jour ici si le cours change (seul endroit). */
+export const USD_CDF_RATE = 2350;
 
 export function toUsdMinor(minor: number, currency: Currency): number {
-  return currency === "USD" ? minor : Math.round(minor / USD_CDF_PLACEHOLDER);
+  return currency === "USD" ? minor : Math.round(minor / USD_CDF_RATE);
 }

@@ -269,7 +269,7 @@ Exécution du 2026-12-23 sur la branche `claude/upbeat-noether-vq7x7j`, avec la 
 | --- | --- | --- | --- |
 | Couche factice (`npm run test:e2e`) | 271 | 0 | 3 |
 | PostgreSQL (`npm run test:e2e:pg`) | 272 | 0 | 2 |
-| Unitaires + contrat des deux couches (`npm run test:pg`) | 643 | 0 | 0 |
+| Unitaires + contrat des deux couches (`npm run test:pg`) | 644 | 0 | 0 |
 
 - **Ignorés** : par construction (contrôle fait une seule fois sur mobile ; vérifications de base seulement sur PostgreSQL).
 - **Instabilité** : sous forte charge (plusieurs agents en parallèle), quelques tests échouent par intermittence (voir `bugs.md`) ; sur machine calme, deux passages complets consécutifs sans échec. À savoir pour l'intégration continue : ne pas lancer plusieurs suites sur la même machine.

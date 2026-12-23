@@ -11,7 +11,7 @@ export type Queryable = pg.Pool | pg.PoolClient;
 export function createPool(url: string | undefined = process.env.DATABASE_URL): Pool {
   if (!url) throw new Error("DATABASE_URL manquante : voir .env.example.");
   const ca = process.env.DATABASE_CA_CERT;
-  return new pg.Pool({
+  const pool = new pg.Pool({
     connectionString: url,
     max: Number(process.env.DATABASE_POOL_MAX ?? 10),
     idleTimeoutMillis: 30_000,
@@ -19,6 +19,10 @@ export function createPool(url: string | undefined = process.env.DATABASE_URL): 
     // Certificat de l'hébergeur fourni explicitement : vérification complète, jamais « rejectUnauthorized: false ».
     ssl: ca ? { ca, rejectUnauthorized: true } : undefined,
   });
+  // Connexion INACTIVE coupée par la base (redémarrage, bascule, maintenance) : pg la retire et en ouvrira une autre.
+  // Sans cet écouteur, Node traite l'événement comme une erreur non gérée et ARRÊTE le serveur.
+  pool.on("error", (e) => console.error("[pg] connexion inactive perdue", (e as { code?: string }).code ?? e.message));
+  return pool;
 }
 
 /** Transaction : COMMIT si la fonction réussit, ROLLBACK si elle lève. */
