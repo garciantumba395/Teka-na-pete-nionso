@@ -261,12 +261,12 @@ Deux exécutions : **couche factice** (`npm run test:e2e`) et **PostgreSQL** (`n
 
 ## Couverture
 
-Exécution du 2026-12-23 sur la branche `claude/upbeat-noether-vq7x7j`, après toutes les fusions : 271 tests Playwright par couche, les deux suites lancées en même temps.
+Exécution du 2026-12-23 sur la branche `claude/upbeat-noether-vq7x7j`, après toutes les fusions : 270 tests Playwright par couche, les deux suites lancées en même temps.
 
 | Cible | Réussis | Échoués | Ignorés |
 | --- | --- | --- | --- |
-| Couche factice (`npm run test:e2e`) | (en cours) | (en cours) | (en cours) |
-| PostgreSQL (`npm run test:e2e:pg`) | (en cours) | (en cours) | (en cours) |
+| Couche factice (`npm run test:e2e`) | 267 | 0 | 3 |
+| PostgreSQL (`npm run test:e2e:pg`) | 268 | 0 | 2 |
 | Unitaires + contrat des deux couches (`npm run test:pg`) | 623 | 0 | 0 |
 
 - **Ignorés** : par construction (contrôle fait une seule fois sur mobile ; vérifications de base seulement sur PostgreSQL).
