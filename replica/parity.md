@@ -1,6 +1,6 @@
 # Parité avec l'original
 
-Date : 2026-12-23 · après la tranche 5 (multilingue, offres de prix, modération) · tests : 271 réussis (factice), 272 (PostgreSQL), 0 échec, 644 unitaires et contrat, aucun S1 ni S2 ouvert (`bugs.md`).
+Date : 2026-12-23 · après la tranche 5 (multilingue, offres de prix, modération) · tests : 272 réussis (factice), 274 (PostgreSQL), 3 échecs réussis à la relance (`test-plan.md`), 663 unitaires et contrat, aucun S1 ni S2 ouvert (`bugs.md`).
 
 ## Verdict : **pas livrable** (mais proche)
 

@@ -126,6 +126,7 @@ Correction : la perte est journalisée (`[pg] connexion inactive perdue`), la re
 - **Photos HEIC (iPhone)** : aucune gestion explicite ; à tester sur un vrai iPhone.
 
 - **Réservation sans paiement** (`build-log.md`) : un acheteur peut bloquer un article 15 min. La limite de 10 commandes par 10 min est testée (SEC-10) ; le plafond de réservations **simultanées** ne l'est pas.
+- **F02-C3, écran figé après « Retirer ma demande »** : 2 échecs dans des suites complètes (un par couche, 23/12/2026). Le retrait est bien enregistré, mais le bouton reste inactif et la page ne se rafraîchit pas. Non reproduit en 24 répétitions (dont réponses ralenties de 2,5 et 6 s) et 3 passages en première compilation. Piste non prouvée : réponse perdue par le serveur de développement. `api.ts` n'a pas de délai maximal : une réponse perdue laisse un bouton inactif jusqu'au rechargement.
 - **Lecteur d'écran réel**, **appareil bas de gamme en 3G**, **appareil photo natif**, **photos HEIC**, **SMS et PSP réels** : voir « À faire à la main » dans `test-plan.md`.
 - **Notifications manquantes** entre agents : demande d'annulation, colis remis, colis reçu, libération automatique. Le vendeur ne les voit qu'en ouvrant la commande.
 - **Annulation après remise au coursier** : l'acheteur ne peut plus annuler seul ; à valider avec de vrais coursiers.

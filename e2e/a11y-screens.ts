@@ -5,7 +5,7 @@ import { ID, PHOTO, adminPhone, apiBuyAndPay, apiCode, apiListing, apiOrder, api
 export function defineA11y(label: string) {
   test.describe(`X Accessibilité (${label})`, () => {
     test(`X-1 analyse axe de chaque écran (${label})`, async ({ makeActor, page }) => {
-      test.setTimeout(180_000);
+      test.setTimeout(300_000); // 65 écrans, compilés à la demande lors du premier passage
       const seller = await makeActor("Vendeur access");
       const buyer = await makeActor("Acheteur access");
       const item = await apiListing(seller.request, { priceMinor: 2500 });

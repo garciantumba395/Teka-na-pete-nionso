@@ -267,13 +267,13 @@ Deux exécutions : **couche factice** (`npm run test:e2e`) et **PostgreSQL** (`n
 
 ## Couverture
 
-Exécution du 2026-12-23 sur la branche `claude/upbeat-noether-vq7x7j`, avec la double validation des retraits bloqués : 274 tests Playwright par couche, les deux couches en même temps.
+Exécution du 2026-12-23 sur la branche `claude/upbeat-noether-vq7x7j`, avec la relance des remboursements refusés : 277 tests Playwright par couche, les deux couches en même temps. Au passage complet, X-1 mobile a dépassé son budget de 3 min sur les deux couches (porté à 5 min) et F02-C3 a échoué sur la couche factice (non reproduit, voir `bugs.md`) ; les deux passent une fois relancés.
 
 | Cible | Réussis | Échoués | Ignorés |
 | --- | --- | --- | --- |
-| Couche factice (`npm run test:e2e`) | 271 | 0 | 3 |
-| PostgreSQL (`npm run test:e2e:pg`) | 272 | 0 | 2 |
-| Unitaires + contrat des deux couches (`npm run test:pg`) | 644 | 0 | 0 |
+| Couche factice (`npm run test:e2e`) | 272 | 2, réussis à la relance | 3 |
+| PostgreSQL (`npm run test:e2e:pg`) | 274 | 1, réussi à la relance | 2 |
+| Unitaires + contrat des deux couches (`npm run test:pg`) | 663 | 0 | 0 |
 
 - **Ignorés** : par construction (contrôle fait une seule fois sur mobile ; vérifications de base seulement sur PostgreSQL).
 - **Instabilité** : sous forte charge (plusieurs agents en parallèle), quelques tests échouent par intermittence (voir `bugs.md`) ; sur machine calme, deux passages complets consécutifs sans échec. À savoir pour l'intégration continue : ne pas lancer plusieurs suites sur la même machine.
