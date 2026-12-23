@@ -20,9 +20,9 @@ Date : 2026-12-23 · après la tranche 5 (multilingue, offres de prix, modérati
 | Annulation | libre jusqu'à l'expédition | libre avant paiement ; après paiement, demande que le vendeur accepte, sinon litige | **garder** (protège le vendeur) |
 | Problème | litige guidé après livraison | litige guidé avant remise, ou pendant 48 h après réception ; preuves en photos privées ; arbitrage par l'assistance | **garder** |
 | Contact | messagerie intégrée | messagerie texte et photo par annonce, rappel de sécurité sur numéro ou lien | **garder** |
-| Offres de prix | non confirmé dans les sources (inféré) | offre de l'acheteur, acceptation, refus ou contre-offre ; plancher à 50 % et délais de 24 h **provisoires** | **garder** ; valider les seuils |
+| Offres de prix | non confirmé dans les sources (inféré) | offre de l'acheteur, acceptation, refus ou contre-offre ; plancher à 50 % et délais de 24 h | **garder** (validé le 23/12/2026) |
 | Confiance | avis après commande | avis des deux parties, note moyenne | **garder** |
-| Modération | signalement, masquage, suspension, blocage | idem, blocage permanent compris ; 24 h pour corriger une annonce masquée, retrait automatique ensuite ; catalogue d'articles interdits | **garder** ; valider les effets du blocage |
+| Modération | signalement, masquage, suspension, blocage | idem, blocage permanent compris ; 24 h pour corriger une annonce masquée, retrait automatique ensuite ; catalogue d'articles interdits | **garder** (validé le 23/12/2026) |
 | Prévenir les membres | notifications | centre + pastille + SMS critiques ; annulation et étapes du coursier couvertes depuis la tranche 4 | **garder** |
 | Langues | langues européennes | français et anglais complets ; swahili à 89 %, lingala à 30 %, repli sur le français | **corriger** : traduire le reste, relecture par des locuteurs natifs |
 | Application | iOS et Android natifs | web installable, page hors-ligne | **garder** pour le pilote |

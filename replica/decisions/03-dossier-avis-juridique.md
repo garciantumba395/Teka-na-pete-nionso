@@ -91,6 +91,7 @@ Questions à poser :
 7. Plafonds d'une place de marché (valeur max par article actuellement 1 000 USD, fees.ts:29, PLACEHOLDER) : y a-t-il des limites réglementaires ?
 8. Remboursement automatique sans accord du vendeur : base contractuelle suffisante dans les conditions ?
 9. Les frais de « protection acheteur » peuvent-ils être qualifiés de service d'assurance ou de commission réglementée ?
+10. Membre bloqué définitivement : son solde reste dû, mais l'application n'a pas d'outil pour le lui verser. Dans quel délai, sous quelles vérifications et par quel moyen faut-il le verser ? Peut-on le retenir en cas de fraude soupçonnée ? Que faire si la personne est injoignable ?
 
 ## C. Liste d'articles interdits actuelle (à valider)
 

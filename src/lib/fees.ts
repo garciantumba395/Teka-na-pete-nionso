@@ -30,7 +30,7 @@ export const COURIER_FEE_MODES: CourierFeeMode[] = ["seller", "platform"];
 
 export type ShippingZone = "sameCommune" | "sameCity" | "otherCity";
 
-// VALEURS PAR DÉFAUT = PLACEHOLDERS : elles ne viennent PAS de Vinted (non lues) et ne sont pas décidées.
+// VALEURS PAR DÉFAUT = PLACEHOLDERS, sauf celles marquées « validé » : elles ne viennent PAS de Vinted (non lues) et ne sont pas décidées.
 // Avec la couche PostgreSQL, la table `settings` fait foi et surcharge ces valeurs (voir data/pg/settings.ts).
 export const FEES: FeeConfig = {
   buyerProtection: { pctBps: 500, fixedMinor: { USD: 50, CDF: 100_000 } }, // 5 %, minimum 0,50 $ / 1 000 FC
@@ -51,8 +51,8 @@ export const FEES: FeeConfig = {
   },
   courierStaleMs: 10 * 86_400_000, // PLACEHOLDER : 10 jours
   courierFeeMode: "seller", // DÉCISION PAR DÉFAUT, modifiable par le propriétaire du produit (settings.courier_fee_mode)
-  offers: { minPctBps: 5000, pendingTtlMs: 24 * 3_600_000, acceptedTtlMs: 24 * 3_600_000 }, // PLACEHOLDERS : 50 %, 24 h, 24 h
-  hiddenFixMs: 24 * 3_600_000, // PLACEHOLDER : 24 heures (settings.hidden_fix_hours)
+  offers: { minPctBps: 5000, pendingTtlMs: 24 * 3_600_000, acceptedTtlMs: 24 * 3_600_000 }, // validé le 23/12/2026 : 50 %, 24 h, 24 h
+  hiddenFixMs: 24 * 3_600_000, // validé le 23/12/2026 : 24 heures (settings.hidden_fix_hours)
 };
 
 /** Zone de tarification : même commune, même ville (même parent), ou autre ville. Origine ou destination inconnue : « même ville ». */

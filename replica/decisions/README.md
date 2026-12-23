@@ -8,6 +8,7 @@ Rédigés le 2026-11-28. Ces dossiers ne modifient aucun code. Ils préparent ce
 | 2 | [02-choix-fournisseur-sms.md](02-choix-fournisseur-sms.md) | SMS : critères, textes à relire, plafonds | vous |
 | 3 | [03-dossier-avis-juridique.md](03-dossier-avis-juridique.md) | dossier pour un juriste local | juriste puis vous |
 | 4 | [04-liste-mise-en-production.md](04-liste-mise-en-production.md) | liste de contrôle, ordonnanceur, pilote | vous |
+| 5 | [05-regles-validees.md](05-regles-validees.md) | offres, blocage, annonces masquées, frais du coursier | **validé** le 23/12/2026 |
 
 ## Ordre recommandé et dépendances
 

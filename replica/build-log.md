@@ -187,7 +187,7 @@ Même méthode que la tranche 3 : copies de travail isolées, un brief commun (`
 - `getByText` trouve un message encore dans son champ de saisie (React recopie la valeur) : utiliser `posted()` de `e2e/support.ts`.
 - Répéter la suite (`--repeat-each`) épuise la limite de SMS des comptes d'assistance de démonstration (429) : c'est la limite qui fonctionne.
 
-**Décisions à relire** (valeurs provisoires dans `src/lib/fees.ts`)
+**Décisions validées par le porteur du projet le 23/12/2026** (voir `decisions/05-regles-validees.md`)
 - Offres : plancher 50 % du prix, 24 h pour répondre, 24 h pour payer.
 - Blocage : commandes impayées annulées ; payées non remises remboursées ; en route, livrées, ou acheteur bloqué : litige. Le solde reste dû, sans outil de versement dans l'application.
 - 24 h pour corriger une annonce masquée, puis retrait par `remove_expired_hidden_listings` (**à programmer**).

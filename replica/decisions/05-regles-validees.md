@@ -1,0 +1,18 @@
+# Règles métier validées
+
+Validées par le porteur du projet le 23/12/2026, pour le pilote.
+
+| Sujet | Règle | Où la changer |
+| --- | --- | --- |
+| Offres de prix | minimum 50 % du prix ; 24 h pour répondre ; 24 h pour payer | `src/lib/fees.ts` (`offers`) |
+| Annonce masquée | 24 h pour corriger, puis retrait automatique | `src/lib/fees.ts` (`hiddenFixMs`) |
+| Vendeur bloqué | commandes impayées annulées ; payées non remises remboursées ; en route ou livrées : litige | code de modération |
+| Acheteur bloqué | ses commandes payées passent en litige | code de modération |
+| Frais du coursier | le vendeur les reçoit et paie le coursier (`courier_fee_mode` = vendeur) | réglage administrateur |
+
+## Points restés ouverts
+
+- **Solde d'un membre bloqué** : il reste dû, sans outil de versement dans l'application. Les modalités de versement (délai, retenue, justificatifs) sont posées au juriste : question B.10 de `03-dossier-avis-juridique.md`.
+- **Risque accepté sur le coursier** : le vendeur peut retirer les frais sans payer le coursier. À surveiller pendant le pilote ; le mode `platform` le supprime, contre un règlement manuel.
+
+Les autres valeurs de `src/lib/fees.ts` (commission de protection de 5 %, frais de retrait de 1 %, plafond de 1 000 USD par article, délais de remise, d'annulation et de colis perdu, tarifs de livraison) ne sont pas couvertes par cette validation.

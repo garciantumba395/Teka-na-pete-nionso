@@ -79,7 +79,7 @@ Liste **exacte** des tâches (src/lib/jobs.ts:15-26), et celle attendue par le t
 | `refund_stale_courier_orders` | rembourse les colis « remis au coursier » depuis plus de 10 jours | toutes les heures | — |
 | `purge_old_notifications` | supprime les notifications lues depuis plus de 90 jours | quotidienne (nuit) | — |
 | `purge_expired` | supprime codes SMS, sessions et compteurs expirés | quotidienne (nuit) | — |
-| `remove_expired_hidden_listings` | retire les annonces masquées non corrigées à temps (24 h, PLACEHOLDER) | toutes les heures | — |
+| `remove_expired_hidden_listings` | retire les annonces masquées non corrigées à temps (24 h, validé le 23/12/2026) | toutes les heures | — |
 | `all` | exécute **toutes** les tâches ci-dessus, **séquentiellement** | à la demande ; ne remplace pas la fréquence de 5 minutes de deux d'entre elles | — |
 
 Remarques :
