@@ -10,7 +10,7 @@ import { INTL_LOCALE } from "@/i18n/config";
 import { useI18n } from "@/i18n/client";
 import { disputeReasons } from "@/lib/copy";
 import { MAX_EVIDENCE_PER_MEMBER } from "@/lib/photos";
-import type { DisputeEvidence, DisputeNote } from "@/lib/types";
+import type { DisputeEvidence, DisputeView, DisputeNote } from "@/lib/types";
 
 /** Date courte en fuseau fixe Africa/Kinshasa, dans la langue courante. */
 function useDateFmt() {
@@ -75,11 +75,19 @@ export function DisputeForm({ orderId }: { orderId: string }) {
 }
 
 /** Échanges d'un litige : les deux parties et l'assistance. */
-export function DisputeThread({ disputeId, notes, open }: { disputeId: string; notes: DisputeNote[]; open: boolean }) {
+/** Liste reçue de la page, ou celle renvoyée par le serveur après un envoi si elle est plus complète : l'élément s'affiche
+ *  sans attendre le rafraîchissement de la page, qui peut être lent ou se perdre. Ces listes ne font que s'allonger. */
+function useLatest<T>(fromPage: T[]): [T[], (list: T[]) => void] {
+  const [sent, setSent] = useState<T[]>([]);
+  return [sent.length > fromPage.length ? sent : fromPage, setSent];
+}
+
+export function DisputeThread({ disputeId, notes: pageNotes, open }: { disputeId: string; notes: DisputeNote[]; open: boolean }) {
   const router = useRouter();
   const { t } = useI18n();
   const fmt = useDateFmt();
   const hydrated = useHydrated();
+  const [notes, setNotes] = useLatest(pageNotes);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -90,7 +98,8 @@ export function DisputeThread({ disputeId, notes, open }: { disputeId: string; n
     setBusy(true);
     setError(null);
     try {
-      await api(`/disputes/${disputeId}/notes`, { body: { note } });
+      const { dispute } = await api<{ dispute: DisputeView }>(`/disputes/${disputeId}/notes`, { body: { note } });
+      setNotes(dispute.notes);
       setNote("");
       router.refresh();
     } catch (err) {
@@ -182,11 +191,12 @@ export function ResolveDispute({ disputeId }: { disputeId: string }) {
 
 // ---- agent B : photos de preuve et de messagerie
 /** Section « Preuves » : grille de photos des deux parties et de l'assistance, et ajout d'une photo avec une note. */
-export function DisputeEvidencePanel({ disputeId, evidence, open }: { disputeId: string; evidence: DisputeEvidence[]; open: boolean }) {
+export function DisputeEvidencePanel({ disputeId, evidence: pageEvidence, open }: { disputeId: string; evidence: DisputeEvidence[]; open: boolean }) {
   const router = useRouter();
   const { t } = useI18n();
   const fmt = useDateFmt();
   const hydrated = useHydrated();
+  const [evidence, setEvidence] = useLatest(pageEvidence);
   const [photo, setPhoto] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -200,7 +210,8 @@ export function DisputeEvidencePanel({ disputeId, evidence, open }: { disputeId:
     setBusy(true);
     setError(null);
     try {
-      await api(`/disputes/${disputeId}/evidence`, { body: { photo, note } });
+      const { dispute } = await api<{ dispute: DisputeView }>(`/disputes/${disputeId}/evidence`, { body: { photo, note } });
+      setEvidence(dispute.evidence);
       setPhoto(null);
       setNote("");
       router.refresh();

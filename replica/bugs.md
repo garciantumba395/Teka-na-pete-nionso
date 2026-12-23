@@ -18,6 +18,8 @@ Build testé : `a00bebe` (corrections) ; défauts constatés sur le build préc�
 | BUG-011 | S3 | Deux commandes avec la même clé d'idempotence en même temps : erreur interne au lieu d'un 409 | pg.idempotency (PG) | corrigé `f2db72c` |
 | BUG-012 | S1 latent | Webhook de paiement ou de retrait accepté quel que soit le montant annoncé | contrat « mauvais montant » (deux couches), pg.specific, SEC-6 | corrigé (22 déc.) |
 | BUG-013 | S3 | `seed-demo` ne se protégeait que par `NODE_ENV` | pg.specific « données de démonstration » | corrigé (22 déc.) |
+| BUG-014 | S3 | Message ou photo de litige enregistré mais invisible tant que la page n'est pas rafraîchie | F03-E7 | corrigé |
+| BUG-015 | S4 | Fenêtre de réclamation parfois plus longue de 1 ms (heure lue deux fois) | F10-H2, contrat (deux couches) | corrigé |
 
 **Aucun S1 ouvert. Aucun défaut ouvert.**
 
@@ -92,6 +94,15 @@ Reste à faire : écran d'assistance pour ces écarts ; d'ici là, requête sur 
 ### BUG-013 : données de démonstration possibles dans une base réelle
 - Gravité : **S3**. Lancé sans `NODE_ENV=production` avec l'adresse de la base de production, `seed-demo` y créait de faux membres et des comptes d'assistance connus.
 Correction : refus si la base contient un membre qui n'est pas de démonstration. Limite : une base de production encore **vide** n'est protégée que par `NODE_ENV`.
+
+### BUG-014 : message ou photo de litige invisible après l'envoi
+- Gravité : **S3** · Écrans : litige (membre et assistance)
+Étapes : ouvrir un litige, envoyer un message ou une preuve pendant que le réseau est lent.
+Attendu : l'élément s'affiche dès que le serveur l'accepte. Réel : champ vidé et « Aucun message pour l'instant » jusqu'au rafraîchissement ; s'il se perd, la personne croit son message perdu.
+Correction : l'écran affiche la liste que l'API renvoyait déjà. Découvert par un échec intermittent de F03-H1 sur PostgreSQL ; pourquoi ce rafraîchissement-là n'a pas abouti n'est pas établi.
+
+### BUG-015 : fenêtre de réclamation de 48 h plus 1 ms
+- Gravité : **S4**, sans effet visible. Date de livraison et date de libération étaient calculées sur deux lectures de l'heure ; même correction pour la création de commande.
 
 ---
 

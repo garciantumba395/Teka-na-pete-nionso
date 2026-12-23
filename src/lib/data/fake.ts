@@ -870,12 +870,13 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
           throw new AppError("VALIDATION", "Décris un repère pour le coursier (3 caractères au moins).", 422, { deliveryLandmark: "Décris un repère pour le coursier (3 caractères au moins)." });
         shippingMinor = shippingFee(shippingZone(its[0].areaId ?? users.get(its[0].sellerId)?.areaId, input.deliveryAreaId, areas), currency);
       }
+      const at = now();
       const order: Order = {
         id: randomUUID(), buyerId, sellerId: its[0].sellerId, status: "pending_payment", currency,
         itemsMinor, shippingMinor, protectionFeeMinor: fee, totalMinor: itemsMinor + shippingMinor + fee, autoReleaseAt: null,
         deliveryMethod: input.deliveryMethod, deliveryAreaId: input.deliveryAreaId ?? null,
         deliveryLandmark: input.deliveryLandmark?.trim().slice(0, 200) || null, itemIds: its.map((i) => i.id),
-        paymentExpiresAt: now() + FEES.orderPaymentTtlMs, paidAt: null, deliveredAt: null, completedAt: null, cancelledAt: null, createdAt: now(),
+        paymentExpiresAt: at + FEES.orderPaymentTtlMs, paidAt: null, deliveredAt: null, completedAt: null, cancelledAt: null, createdAt: at,
       };
       orders.set(order.id, order);
       orderPrices.set(order.id, new Map(its.map((i) => [i.id, priceOf(i)]))); // agent U
@@ -1641,8 +1642,9 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       ship.status = "delivered";
       ship.confirmedBy = "buyer";
       setOrderStatus(order, "delivered");
-      order.deliveredAt = now();
-      order.autoReleaseAt = now() + FEES.claimWindowMs;
+      const at = now(); // une seule lecture : la fenêtre dure exactement claimWindowMs
+      order.deliveredAt = at;
+      order.autoReleaseAt = at + FEES.claimWindowMs;
       logShipment(ship, "received");
       notifyAndSms({ userId: order.sellerId, kind: "parcel_received", payload: { orderId, itemTitle: orderTitle(order), role: "seller" }, eventKey: `parcel_received:${orderId}` }); // agent F
       return view(order, buyerId);

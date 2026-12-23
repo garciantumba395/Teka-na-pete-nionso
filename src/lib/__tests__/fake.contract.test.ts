@@ -6,12 +6,14 @@ process.env.SMS_CONSOLE_QUIET = "1";
 
 defineContract("couche factice", async () => {
   let t = 1_700_000_000_000;
+  let step = 0;
   const sms = new ConsoleSmsProvider();
-  const data = createFakeData({ now: () => t, autoComplete: false, sms });
+  const data = createFakeData({ now: () => (t += step), autoComplete: false, sms });
   return {
     data,
     now: () => t,
     advance: (ms) => { t += ms; },
+    tick: (ms) => { step = ms; },
     ledger: async () => data.__ledger(),
     pendingEvents: async () => data.__pendingEvents(),
     flush: () => data.__flush(),

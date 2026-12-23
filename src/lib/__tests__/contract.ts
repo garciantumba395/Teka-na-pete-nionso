@@ -17,6 +17,8 @@ export interface ContractEnv {
   data: DataLayer;
   now(): number;
   advance(ms: number): void;
+  /** L'horloge avance de `ms` à chaque lecture (0 = figée) : révèle deux dates liées calculées sur deux lectures. */
+  tick(ms: number): void;
   ledger(): Promise<LedgerEntry[]>;
   pendingEvents(): Promise<ProviderEvent[]>;
   flush(): Promise<void>;
@@ -1250,8 +1252,12 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
         expect(transit.shipment?.status).toBe("in_transit");
         expect(transit.actions).not.toContain("mark_in_transit");
 
+        env.tick(1);
         const rec = await data.confirmReceived(order.id, buyer.id);
+        env.tick(0);
         expect(rec.status).toBe("delivered");
+        expect(rec.autoReleaseAt! - rec.deliveredAt!).toBe(FEES.claimWindowMs); // une seule lecture de l'heure
+        env.advance(rec.deliveredAt! - env.now());
         expect(rec.deliveredAt).toBe(env.now());
         expect(rec.autoReleaseAt).toBe(env.now() + FEES.claimWindowMs);
         expect(rec.shipment?.status).toBe("delivered");

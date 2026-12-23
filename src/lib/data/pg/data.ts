@@ -1072,13 +1072,14 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
             }
             shippingMinor = shippingFee(zone, currency, fees);
           }
+          const at = now();
           const o = (await c.query(
             `insert into orders (buyer_id, seller_id, status, currency, items_minor, shipping_minor, protection_fee_minor, total_minor, delivery_method,
                delivery_area_id, delivery_landmark, payment_expires_at, created_at)
              values ($1,$2,'pending_payment',$3,$4,$12,$5,$6,$7,$8,$9,$10,$11) returning *`,
             [buyerId, rows[0].seller_id, currency, itemsMinor, fee, itemsMinor + shippingMinor + fee, input.deliveryMethod,
               input.deliveryAreaId && isUuid(input.deliveryAreaId) ? input.deliveryAreaId : null,
-              input.deliveryLandmark?.trim().slice(0, 200) || null, ts(now() + fees.orderPaymentTtlMs), ts(now()), shippingMinor],
+              input.deliveryLandmark?.trim().slice(0, 200) || null, ts(at + fees.orderPaymentTtlMs), ts(at), shippingMinor],
           )).rows[0];
           for (const i of rows) {
             await c.query(`insert into order_items (order_id, item_id, price_minor, currency) values ($1,$2,$3,$4)`, [o.id, i.id, priceOf(i), i.currency]);
@@ -2256,7 +2257,8 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
         if (order.deliveryMethod !== "courier" || !ship) throw new AppError("INVALID_STATE", "Cette commande n'est pas livrée par coursier.", 409);
         if (order.status !== "in_delivery") throw new AppError("INVALID_STATE", "Le colis n'est pas encore parti : tu pourras confirmer la réception ensuite.", 409);
         await c.query(`update shipments set status = 'delivered', delivered_confirmed_by = 'buyer' where id = $1`, [ship.id]);
-        await c.query(`update orders set status = 'delivered', delivered_at = $2, auto_release_at = $3 where id = $1`, [orderId, ts(now()), ts(now() + fees.claimWindowMs)]);
+        const at = now(); // une seule lecture : la fenêtre dure exactement claimWindowMs
+        await c.query(`update orders set status = 'delivered', delivered_at = $2, auto_release_at = $3 where id = $1`, [orderId, ts(at), ts(at + fees.claimWindowMs)]);
         await logShipment(c, ship.id, orderId, "received", buyerId);
         await notifyTx(c, { userId: order.sellerId, kind: "parcel_received", payload: { orderId, itemTitle: await orderTitleOf(c, orderId), role: "seller" }, eventKey: `parcel_received:${orderId}` }); // agent F
       });

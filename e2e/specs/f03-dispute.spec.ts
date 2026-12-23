@@ -60,6 +60,27 @@ test.describe("F03 Litige guidé et arbitrage", () => {
     await expect(buyer.page.getByText("Le vendeur était présent.")).toBeVisible();
   });
 
+  test("F03-E7 réseau lent : message et photo affichés dès l'accord du serveur, sans attendre le rafraîchissement", async ({ makeActor }) => {
+    const { buyer, orderId } = await paidDuo(makeActor);
+    expect((await openDispute(orderId, buyer)).status()).toBe(201);
+    await open(buyer.page, `/orders/${orderId}/dispute`);
+    // Le rafraîchissement de la page (requête « rsc ») reste sans réponse, comme sur un réseau saturé.
+    await buyer.page.route(/\/dispute/, (r) => (r.request().headers()["rsc"] ? undefined : r.continue()));
+    await buyer.page.getByLabel("Ajouter un message").fill("Voici mon explication.");
+    await buyer.page.getByRole("button", { name: "Envoyer" }).click();
+    await expect(posted(buyer.page, "Voici mon explication.")).toHaveCount(1);
+    await buyer.page.getByLabel("Choisir une photo").setInputFiles(file(await jpegBuffer(buyer.page)));
+    await buyer.page.getByLabel("Note sur cette photo (facultatif)").fill("Tache visible");
+    await buyer.page.getByRole("button", { name: "Ajouter la preuve" }).click();
+    await expect(posted(buyer.page, "Tache visible")).toHaveCount(1);
+    await expect(buyer.page.getByText("1/6 photos")).toBeVisible();
+    // Une fois le réseau revenu, la page rechargée montre chaque élément une seule fois.
+    await buyer.page.unrouteAll({ behavior: "ignoreErrors" });
+    await open(buyer.page, `/orders/${orderId}/dispute`);
+    await expect(posted(buyer.page, "Voici mon explication.")).toHaveCount(1);
+    await expect(posted(buyer.page, "Tache visible")).toHaveCount(1);
+  });
+
   test("F03-E2 formulaire vide : motif et description exigés, rien créé", async ({ makeActor }) => {
     const { buyer, orderId } = await paidDuo(makeActor);
     await open(buyer.page, `/orders/${orderId}/dispute`);

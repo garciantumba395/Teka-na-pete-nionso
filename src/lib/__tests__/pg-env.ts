@@ -46,14 +46,16 @@ export interface PgEnv extends ContractEnv {
 export async function makePgEnv(overrides: Partial<PgOptions> = {}): Promise<PgEnv> {
   const p = await testPool();
   let t = 1_700_000_000_000;
+  let step = 0;
   await resetDb(p, t);
   const provider = new FakeMobileMoneyProvider();
   const sms = new ConsoleSmsProvider();
-  const data = createPgData(p, { now: () => t, autoComplete: false, otpCode: "123456", provider, sms, settingsTtlMs: 0, ...overrides });
+  const data = createPgData(p, { now: () => (t += step), autoComplete: false, otpCode: "123456", provider, sms, settingsTtlMs: 0, ...overrides });
   return {
     pool: p, provider, sms, data,
     now: () => t,
     advance: (ms) => { t += ms; },
+    tick: (ms) => { step = ms; },
     ledger: async () =>
       (await p.query(`select id, txn_id, account, user_id, currency, amount_minor, ref_type, ref_id, created_at from ledger_entries`)).rows.map(
         (r): LedgerEntry => ({ id: r.id, txnId: r.txn_id, account: r.account, userId: r.user_id, currency: r.currency, amountMinor: r.amount_minor, refType: r.ref_type, refId: r.ref_id, createdAt: r.created_at.getTime() })),
