@@ -182,6 +182,8 @@ export const isPg = () => !!process.env.E2E_DATABASE_URL;
 export interface A11yIssue { id: string; impact: string; help: string; nodes: number; sample: string }
 
 export async function scan(page: Page): Promise<A11yIssue[]> {
+  // Pendant un rafraîchissement, le titre disparaît un court instant : on attend son retour. Une page vraiment sans titre échoue ici.
+  await expect(page).toHaveTitle(/\S/);
   const r = await new AxeBuilder({ page: page as never }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"]).analyze();
   return r.violations.map((v) => ({ id: v.id, impact: v.impact ?? "n/a", help: v.help, nodes: v.nodes.length, sample: v.nodes[0]?.html.slice(0, 140) ?? "" }));
 }
