@@ -248,20 +248,30 @@ Deux exécutions : **couche factice** (`npm run test:e2e`) et **PostgreSQL** (`n
 | H (découverte) | H/E | cœur au clavier sans naviguer, page favoris, tri USD/CDF mélangés stable, « Pour toi » sans doublon, limites des suivis sous concurrence | e2e + contrat ×2 + PG |
 | lots (J) | H/E/N | 3 articles → total → paiement → code → 3 « Vendu » ; lot mixte refusé ; article devenu indisponible ; 6 tours d'acheteurs concurrents ; 320 px | e2e + contrat ×2 + PG (courses répétées, vérifiées échouantes sans verrou) |
 
+## Cas ajoutés par le multilingue et la tranche 5
+
+| cas | type | attendu | auto |
+| --- | --- | --- | --- |
+| I18N (K à P) | H/E | chaque écran en anglais sans reste de français, repli sur le français, langue du membre conservée, erreurs du serveur traduites | e2e + unitaires |
+| Offres (U) | H/E/N | offre, contre-offre, refus, expiration ; achat au prix négocié ; remboursement au prix négocié ; concurrence | e2e + contrat ×2 + PG |
+| Modération (V) | H/E/N | blocage permanent et sort des commandes ; correction sous 24 h ; retrait automatique ; photo obligatoire | e2e + contrat ×2 + PG |
+| Paiement | N | montant ou devise différents ou absents : commande non payée, retrait non soldé, écart journalisé | contrat ×2 + unitaires |
+| Poids | N | aucun composant du navigateur n'importe un catalogue de textes | unitaire |
+
 ## Couverture
 
-Exécution du 2026-11-28 sur la branche `claude/upbeat-noether-vq7x7j` après fusion des neuf agents, **sur une machine calme** (aucun autre test en parallèle) : 208 tests Playwright (projet mobile 390 px + projet bureau 1440 px).
+Exécution du 2026-12-23 sur la branche `claude/upbeat-noether-vq7x7j`, après toutes les fusions : 269 tests Playwright par couche, les deux suites lancées en même temps.
 
 | Cible | Réussis | Échoués | Ignorés |
 | --- | --- | --- | --- |
-| Couche factice (`npm run test:e2e`) | 205 | 0 | 3 |
-| PostgreSQL (`npm run test:e2e:pg`) | 206 | 0 | 2 |
-| Unitaires + contrat des deux couches (`npm run test:pg`) | 488 | 0 | 0 |
+| Couche factice (`npm run test:e2e`) | (en cours) | (en cours) | (en cours) |
+| PostgreSQL (`npm run test:e2e:pg`) | (en cours) | (en cours) | (en cours) |
+| Unitaires + contrat des deux couches (`npm run test:pg`) | 623 | 0 | 0 |
 
 - **Ignorés** : par construction (contrôle fait une seule fois sur mobile ; vérifications de base seulement sur PostgreSQL).
 - **Instabilité** : sous forte charge (plusieurs agents en parallèle), quelques tests échouent par intermittence (voir `bugs.md`) ; sur machine calme, deux passages complets consécutifs sans échec. À savoir pour l'intégration continue : ne pas lancer plusieurs suites sur la même machine.
-- **Audit d'accessibilité** : 48 écrans, 0 violation grave ou critique.
-- **Défauts** : 11 trouvés par `/replica-test` et la fusion, tous corrigés, aucun S1 (voir `bugs.md`) ; les agents en ont corrigé trois autres en cours de route.
-- **Non construits** : compte Pro, retours, étiquette prépayée, point relais, multilingue, offres de prix, carte.
+- **Audit d'accessibilité** : 63 écrans et 12 écrans coursier, en mobile et en bureau, 0 violation grave ou critique.
+- **Défauts** : tous corrigés, aucun S1 ni S2 ouvert (voir `bugs.md`).
+- **Non construits** : compte Pro, retours, étiquette prépayée, point relais, carte.
 - **Manuels, non exécutés** : les 6 points ci-dessus, plus service worker et bandeau d'installation sur un vrai téléphone, SMS et paiement réels, coursier réel.
-- **Pas couvert** : photos de preuve obligatoires, décision de litige partielle, performance sur appareil.
+- **Pas couvert** : décision de litige partielle, performance sur appareil.

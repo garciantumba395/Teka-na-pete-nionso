@@ -73,6 +73,7 @@ Liste **exacte** des tâches (src/lib/jobs.ts:15-26), et celle attendue par le t
 | --- | --- | --- | --- |
 | `expire_unpaid_orders` | expire les commandes non payées au bout de 15 min et libère les articles | toutes les 5 minutes | — |
 | `reconcile_pending_payments` | interroge le PSP pour les paiements « initiés » ou « en attente » de plus de 2 min ; abandonne ceux sans référence (`PROVIDER_TIMEOUT`) | toutes les 5 minutes | 200 paiements (data.ts:655-658) |
+| `send_order_reminders` | envoie les rappels et signale les expirations aux membres (acheteur prévenu à mi-délai, avant la libération automatique) | toutes les heures | — |
 | `refund_unhanded_orders` | rembourse les commandes payées jamais remises après 7 jours (PLACEHOLDER) | toutes les heures | — |
 | `release_delivered_orders` | libère au vendeur les livraisons par coursier dont les 48 h de réclamation sont écoulées, sans litige | toutes les 15 à 30 minutes | 200 commandes (data.ts:1741-1742) |
 | `refund_stale_courier_orders` | rembourse les colis « remis au coursier » depuis plus de 10 jours | toutes les heures | — |

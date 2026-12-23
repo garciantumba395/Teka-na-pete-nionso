@@ -81,9 +81,16 @@ L'ordonnanceur appelle `GET` ou `POST /api/internal/jobs/<nom>` avec `Authorizat
 | Tâche | Fréquence | Rôle |
 | --- | --- | --- |
 | `expire_unpaid_orders` | 5 min | Libère les articles des commandes non payées |
-| `reconcile_pending_payments` | 5 min | Rattrape un webhook perdu en interrogeant le PSP ; abandonne les demandes jamais confirmées |
-| `purge_expired` | quotidienne | Supprime codes SMS, sessions et compteurs expirés |
-| `all` | à la demande | Exécute les trois |
+| `reconcile_pending_payments` | 5 min | Rattrape un webhook perdu en interrogeant le PSP |
+| `release_delivered_orders` | 15 à 30 min | Paie le vendeur 48 h après réception par coursier, sans litige |
+| `send_order_reminders` | horaire | Rappels et expirations notifiés |
+| `refund_unhanded_orders` | horaire | Rembourse les commandes payées jamais remises |
+| `refund_stale_courier_orders` | horaire | Rembourse les colis jamais livrés |
+| `remove_expired_hidden_listings` | horaire | Retire les annonces masquées non corrigées à temps |
+| `purge_old_notifications`, `purge_expired` | quotidienne | Nettoyage |
+| `all` | à la demande | Exécute toutes les tâches, l'une après l'autre |
+
+Référence détaillée : `replica/decisions/04-liste-mise-en-production.md`, section 4.
 
 ### Requêtes de surveillance
 

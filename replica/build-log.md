@@ -166,3 +166,28 @@ Même méthode que la tranche 3 : copies de travail isolées, un brief commun (`
 - **Rappel à l'acheteur** avant la libération automatique : planifié à mi-fenêtre (24 h avant), car l'acheteur est l'auteur de « reçu » et n'est jamais notifié de sa propre action.
 - Le « colis perdu » ne déclenche plus de SMS « litige » côté couche factice, pour s'aligner sur PostgreSQL.
 - **Frais de livraison d'un lot** : calculés une fois, d'après l'article de plus petit identifiant.
+
+## Mise à jour : multilingue et tranche 5 (2026-12-23)
+
+| Agents | Livré | Migration |
+| --- | --- | --- |
+| K à P | **Multilingue** : tous les écrans extraits vers `src/i18n/ns/`, langue du membre, notifications et SMS traduits | 0013 |
+| T | Compléments swahili et lingala (« bêta », non relus) | aucune |
+| U | **Offres de prix** : offre, contre-offre, acceptation, expiration, achat au prix négocié | 0014 |
+| V | **Modération** : blocage permanent, 24 h pour corriger une annonce masquée, photo obligatoire pour un article abîmé | 0015 |
+
+**Après fusion, corrigé par le chef de projet**
+- **Montant des paiements non vérifié** (BUG-012) et **données de démonstration en base réelle** (BUG-013) : voir `bugs.md`.
+- **Catalogues dans le JavaScript du navigateur** : `lib/copy.ts`, `lib/copy-courier.ts`, `lib/notifications.ts` et `DeliveryChoice.tsx` embarquaient des textes en quatre langues. Retirés : 10 à 13 Ko gzip de moins par page (accueil 158,6 → 148,9 Ko ; fiche article 168,2 → 155,3 Ko ; 141 et 144,6 Ko avant le multilingue). `src/i18n/__tests__/client-weight.test.ts` interdit ces imports.
+- **« Acheter » et « Commander le lot »** affichaient l'erreur de commune ou de repère en français dans toutes les langues.
+
+**Défauts des tests, pas du produit**
+- `ECONNRESET` intermittents : Node fermait les connexions inactives après 5 s ; délai porté à 120 s dans le serveur de test (`scripts/e2e-keepalive.cjs`). Même réglage à prévoir derrière un répartiteur de charge (`decisions/04`).
+- Un test de litige pouvait ouvrir celui d'un autre test lancé en parallèle : la liste est maintenant filtrée par article.
+- `getByText` trouve un message encore dans son champ de saisie (React recopie la valeur) : utiliser `posted()` de `e2e/support.ts`.
+- Répéter la suite (`--repeat-each`) épuise la limite de SMS des comptes d'assistance de démonstration (429) : c'est la limite qui fonctionne.
+
+**Décisions à relire** (valeurs provisoires dans `src/lib/fees.ts`)
+- Offres : plancher 50 % du prix, 24 h pour répondre, 24 h pour payer.
+- Blocage : commandes impayées annulées ; payées non remises remboursées ; en route, livrées, ou acheteur bloqué : litige. Le solde reste dû, sans outil de versement dans l'application.
+- 24 h pour corriger une annonce masquée, puis retrait par `remove_expired_hidden_listings` (**à programmer**).
