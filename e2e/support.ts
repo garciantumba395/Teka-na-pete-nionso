@@ -245,3 +245,7 @@ export async function apiComplete(buyer: APIRequestContext, seller: APIRequestCo
   expect(r.status(), `remise : ${await r.text()}`).toBe(200);
   return orderId;
 }
+
+/** Texte réellement affiché dans la page, hors champ de saisie. React recopie la valeur d'un <textarea> dans son contenu :
+ *  un simple getByText trouve donc le message dès qu'il est tapé, avant même qu'il soit envoyé. */
+export const posted = (page: Page, text: string) => page.getByText(text).and(page.locator(":not(textarea)"));

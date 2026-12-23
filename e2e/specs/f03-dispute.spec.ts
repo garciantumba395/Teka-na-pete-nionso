@@ -1,4 +1,4 @@
-import { CRON_SECRET, alerts, apiBuyAndPay, apiListing, expect, file, jpegBuffer, money, open, staffPhone, test, type Actor } from "../support";
+import { CRON_SECRET, alerts, apiBuyAndPay, apiListing, expect, file, jpegBuffer, money, open, staffPhone, test, type Actor, posted } from "../support";
 
 async function paidDuo(makeActor: (n?: string, p?: string) => Promise<Actor>) {
   const seller = await makeActor("Vendeur Litige");
@@ -27,13 +27,13 @@ test.describe("F03 Litige guidé et arbitrage", () => {
     await seller.page.getByRole("link", { name: "Voir le litige" }).click();
     await seller.page.getByLabel("Ajouter un message").fill("Elle est pourtant en taille M comme indiqué.");
     await seller.page.getByRole("button", { name: "Envoyer" }).click();
-    await expect(seller.page.getByText("Elle est pourtant en taille M")).toBeVisible();
+    await expect(posted(seller.page, "Elle est pourtant en taille M")).toBeVisible();
 
     // l'assistance tranche
     const staff = await makeActor("Assistance", staffPhone());
     await open(staff.page, "/staff");
-    await staff.page.getByRole("link", { name: /Robe/ }).first().click();
-    await expect(staff.page.getByText("Elle est pourtant en taille M")).toBeVisible();
+    await staff.page.getByRole("link", { name: new RegExp(item.title) }).first().click();
+    await expect(posted(staff.page, "Elle est pourtant en taille M")).toBeVisible();
     await staff.page.getByRole("button", { name: "Rembourser l'acheteur" }).click();
     await staff.page.getByRole("button", { name: "Oui, confirmer" }).click();
     await expect(staff.page.getByText("Clos : acheteur remboursé")).toBeVisible();
@@ -44,11 +44,11 @@ test.describe("F03 Litige guidé et arbitrage", () => {
   });
 
   test("F03-E1 l'assistance paie le vendeur : argent libéré, vente terminée", async ({ makeActor }) => {
-    const { seller, buyer, orderId } = await paidDuo(makeActor);
+    const { seller, buyer, item, orderId } = await paidDuo(makeActor);
     expect((await openDispute(orderId, seller, "L'acheteur ne vient pas au rendez-vous.")).status()).toBe(201);
     const staff = await makeActor("Assistance", staffPhone());
     await open(staff.page, "/staff");
-    await staff.page.getByRole("link", { name: /Robe/ }).first().click();
+    await staff.page.getByRole("link", { name: new RegExp(item.title) }).first().click();
     await staff.page.getByRole("button", { name: "Payer le vendeur" }).click();
     await staff.page.getByLabel(/Message aux deux parties/).fill("Le vendeur était présent.");
     await staff.page.getByRole("button", { name: "Oui, confirmer" }).click();

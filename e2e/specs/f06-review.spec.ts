@@ -1,4 +1,4 @@
-import { alerts, apiBuyAndPay, apiComplete, apiListing, expect, open, test, type Actor } from "../support";
+import { alerts, apiBuyAndPay, apiComplete, apiListing, expect, open, test, type Actor, posted } from "../support";
 
 async function sale(makeActor: (n?: string) => Promise<Actor>) {
   const seller = await makeActor("Vendeuse Avis");
@@ -19,7 +19,7 @@ test.describe("F06 Avis", () => {
     await expect(buyer.page.getByText("Merci pour ton avis")).toBeVisible();
     await open(buyer.page, `/members/${seller.userId}`);
     await expect(buyer.page.getByRole("heading", { name: "Avis (1)" })).toBeVisible();
-    await expect(buyer.page.getByText("Rendez-vous ponctuel, robe conforme.")).toBeVisible();
+    await expect(posted(buyer.page, "Rendez-vous ponctuel, robe conforme.")).toBeVisible();
     await open(buyer.page, `/orders/${orderId}`);
     await expect(buyer.page.getByRole("link", { name: /Donner mon avis/ })).toHaveCount(0);
   });

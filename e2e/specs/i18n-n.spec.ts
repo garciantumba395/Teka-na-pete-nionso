@@ -1,5 +1,5 @@
 import { frenchLeftovers, setLang } from "../i18n-helpers";
-import { alerts, apiBuyAndPay, apiComplete, apiListing, expect, noHorizontalScroll, open, scan, staffPhone, test, type Actor } from "../support";
+import { alerts, apiBuyAndPay, apiComplete, apiListing, expect, noHorizontalScroll, open, scan, staffPhone, test, type Actor, posted } from "../support";
 
 // Agent N : messagerie, notifications, litiges, avis, signalements, assistance, dans les 4 langues.
 // Les erreurs console et les erreurs d'hydratation font échouer le test (fixture de ../support).
@@ -159,7 +159,7 @@ test.describe("I18N-N Messagerie, notifications, litiges, avis, signalements, as
     await expect(buyer.page.getByText("Opened by")).toBeVisible();
     await buyer.page.getByLabel("Add a message").fill("Please check the photos.");
     await buyer.page.getByRole("button", { name: "Send" }).click();
-    await expect(buyer.page.getByText("Please check the photos.")).toBeVisible();
+    await expect(posted(buyer.page, "Please check the photos.")).toBeVisible();
     await expect(buyer.page.getByText("You", { exact: true }).first()).toBeVisible();
     expect(await frenchLeftovers(buyer.page, { ignore: [/Robe/] })).toEqual([]);
     expect(serious(await scan(buyer.page))).toEqual([]);

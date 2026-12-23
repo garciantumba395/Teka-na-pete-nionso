@@ -1,4 +1,4 @@
-import { alerts, apiBuyAndPay, apiListing, expect, file, jpegBuffer, open, PHOTO, randomIp, signUp, staffPhone, test, type Actor } from "../support";
+import { alerts, apiBuyAndPay, apiListing, expect, file, jpegBuffer, open, PHOTO, randomIp, signUp, staffPhone, test, type Actor, posted } from "../support";
 import type { APIRequestContext, Locator } from "@playwright/test";
 
 // Photos jointes aux messages et aux preuves de litige : envoi, affichage, contrôle d'accès, refus des faux fichiers.
@@ -64,7 +64,7 @@ test.describe("Photos de messages et de preuves", () => {
     const mine = buyer.page.getByRole("log", { name: "Messages" }).getByRole("img", { name: "Photo envoyée par Acheteur Photo" });
     await expect(mine).toBeVisible();
     await loaded(mine);
-    await expect(buyer.page.getByText("Voilà la tache sur la manche")).toBeVisible();
+    await expect(posted(buyer.page, "Voilà la tache sur la manche")).toBeVisible();
     await expect(buyer.page.getByRole("img", { name: "Aperçu de la photo à envoyer" })).toHaveCount(0);
 
     // l'autre partie la voit (liste des conversations : « Photo » ou le texte), puis l'agrandit
@@ -108,14 +108,14 @@ test.describe("Photos de messages et de preuves", () => {
     const photo = buyer.page.getByRole("img", { name: "Photo de preuve ajoutée par Acheteur Preuve" });
     await expect(photo).toBeVisible();
     await loaded(photo);
-    await expect(buyer.page.getByText("Le col est déchiré")).toBeVisible();
+    await expect(posted(buyer.page, "Le col est déchiré")).toBeVisible();
     await expect(buyer.page.getByText("1/6 photos")).toBeVisible();
 
     await open(seller.page, `/orders/${orderId}/dispute`);
     const seen = seller.page.getByRole("img", { name: "Photo de preuve ajoutée par Acheteur Preuve" });
     await expect(seen).toBeVisible();
     await loaded(seen);
-    await expect(seller.page.getByText("Le col est déchiré")).toBeVisible();
+    await expect(posted(seller.page, "Le col est déchiré")).toBeVisible();
     // le vendeur ajoute la sienne
     await seller.page.getByLabel("Choisir une photo").setInputFiles(file(await jpegBuffer(seller.page, 600, 600)));
     await seller.page.getByRole("button", { name: "Ajouter la preuve" }).click();
