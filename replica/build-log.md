@@ -191,3 +191,13 @@ Même méthode que la tranche 3 : copies de travail isolées, un brief commun (`
 - Offres : plancher 50 % du prix, 24 h pour répondre, 24 h pour payer.
 - Blocage : commandes impayées annulées ; payées non remises remboursées ; en route, livrées, ou acheteur bloqué : litige. Le solde reste dû, sans outil de versement dans l'application.
 - 24 h pour corriger une annonce masquée, puis retrait par `remove_expired_hidden_listings` (**à programmer**).
+
+## Écran d'assistance pour les écarts de paiement (2026-12-23)
+
+- **Écran** `/staff/payment-mismatches` (support et administration), avec le nombre à traiter sur `/staff`. API : `GET /api/v1/staff/payment-mismatches`, `POST …/{id}/resolve`.
+- **Migration 0016** : table `payment_mismatches`, une ligne ouverte par paiement ou retrait. Les écarts déjà présents dans `audit_log` sont repris.
+- **Paiement** : « remboursé » ou « rien reçu ». Aucun effet sur le grand livre ni sur la commande.
+- **Retrait bloqué « en traitement »** : « versé en entier » le solde ; « non versé » rend le montant et les frais au membre. Auparavant, rien ne permettait de le débloquer.
+- Décision unique (409 ensuite), justification de 5 à 500 caractères, auteur et date conservés. Même ordre de verrous que le webhook.
+- **Fournisseur factice** : un numéro finissant par `9099` annonce 1 unité de moins, pour essayer l'écran.
+- Textes en français, anglais et swahili (non relu) ; le lingala se replie sur le français.

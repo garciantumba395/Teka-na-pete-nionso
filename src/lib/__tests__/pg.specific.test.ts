@@ -1,6 +1,6 @@
 import { seedDemo } from "../data/pg/seed";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
@@ -9,7 +9,7 @@ import { applyMigrations } from "../data/pg/migrate";
 import { createPool } from "../data/pg/pool";
 import { deriveHandoverCode } from "../handover";
 import type { AppError } from "../types";
-import { endTestPool, makePgEnv, TEST_URL, type PgEnv } from "./pg-env";
+import { endTestPool, makePgEnv, MIGRATIONS, TEST_URL, type PgEnv } from "./pg-env";
 
 const suite = TEST_URL ? describe : describe.skip;
 const PHOTO = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ";
@@ -201,6 +201,42 @@ suite("PostgreSQL : comportements propres à la base", () => {
     expect((await env.pool.query(`select status from payouts where id = $1`, [po.id])).rows[0].status).toBe("processing");
     expect((await env.ledger()).length).toBe(before);
     expect((await env.pool.query(`select 1 from audit_log where action = 'provider_amount_mismatch' and target_id = $1`, [po.id])).rowCount).toBe(1);
+  });
+
+  it("écart sur un retrait : deux décisions et un webhook simultanés, un seul effet sur l'argent", async () => {
+    const uid = S("user-marie");
+    const staff = [S("user-support-1"), S("user-support-2")];
+    for (let i = 0; i < 8; i++) {
+      const ref = `ref-course-${i}`;
+      const { rows: [po] } = await env.pool.query(
+        `insert into payouts (user_id, amount_minor, fee_minor, currency, method, msisdn, status, provider, provider_ref, idempotency_key)
+         values ($1, 5000, 50, 'USD', 'mpesa', '+243810000001', 'processing', 'fake', $2, $2) returning id`, [uid, ref]);
+      const ev = { type: "payout.succeeded" as const, providerRef: ref, currency: "USD" as const };
+      await data.handleProviderEvent({ ...ev, eventId: `${ref}-faux`, amountMinor: 4000 });
+      const m = (await data.listPaymentMismatches(staff[0])).open.find((x) => x.targetId === po.id)!;
+      const res = await Promise.allSettled([
+        data.resolvePaymentMismatch(staff[0], m.id, { outcome: "payout_paid", note: "Versé, vérifié" }),
+        data.resolvePaymentMismatch(staff[1], m.id, { outcome: "payout_failed", note: "Non versé, vérifié" }),
+        data.handleProviderEvent({ ...ev, eventId: `${ref}-bon`, amountMinor: 5000 }),
+      ]);
+      expect(res[2].status).toBe("fulfilled");
+      for (const r of res) if (r.status === "rejected") expect(r.reason.code).toBe("INVALID_STATE"); // jamais un interblocage
+      const txns = await env.pool.query(`select count(distinct txn_id)::int as n, sum(amount_minor)::int as s from ledger_entries where ref_id = $1`, [po.id]);
+      expect(txns.rows[0]).toEqual({ n: 1, s: 0 });
+    }
+  });
+
+  it("migration 0016 : les écarts déjà journalisés sont repris, un par opération, avec le dernier montant", async () => {
+    const sql = readFileSync(join(MIGRATIONS, "0016_payment_mismatches.sql"), "utf8");
+    const backfill = sql.slice(sql.indexOf("insert into payment_mismatches"), sql.indexOf("-- Même traitement"));
+    const id = S("reprise");
+    for (const [at, received] of [["2026-12-01", 100], ["2026-12-02", null]] as const) {
+      await env.pool.query(`insert into audit_log (action, target_type, target_id, meta, created_at) values ('provider_amount_mismatch', 'payment', $1, $2, $3)`,
+        [id, JSON.stringify({ providerRef: "r", expectedMinor: 2500, expectedCurrency: "USD", receivedMinor: received, receivedCurrency: received ? "USD" : null }), at]);
+    }
+    await env.pool.query(backfill);
+    const { rows } = await env.pool.query(`select kind, expected_minor::int as e, received_minor as r, occurrences as n, created_at < last_seen_at as ordered, resolved_at from payment_mismatches`);
+    expect(rows).toEqual([{ kind: "payment", e: 2500, r: null, n: 2, ordered: true, resolved_at: null }]);
   });
 
   it("données de démonstration : refusées si la base contient un vrai membre", async () => {

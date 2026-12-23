@@ -137,11 +137,12 @@ commit;
 `GET /api/health` : teste réellement la base (`select 1`) ; 200 `{"status":"ok"}` ou 503 `{"status":"unavailable"}` sans détail, `Cache-Control: no-store` (src/app/api/health/route.ts).
 
 - [ ] Sonde externe toutes les minutes sur `/api/health`, alerte après 2 échecs
-- [ ] Alerte sur les 5 requêtes de surveillance de backend.md, exécutées par un outil (toutes les 5 à 15 min) :
+- [ ] Alerte sur les 6 requêtes de surveillance de backend.md, exécutées par un outil (toutes les 5 à 15 min) :
   1. grand livre non équilibré (doit retourner 0 ligne) ;
   2. paiements bloqués depuis plus de 15 minutes ;
   3. commandes payées sans remise associée ;
   4. remboursements refusés par le PSP (`audit_log.action = 'refund_failed'`) : **relancer à la main**, aucune relance automatique ;
+  4 bis. écarts de montant non traités (`payment_mismatches`, écran `/staff/payment-mismatches`) ;
   5. rapprochement du compte `psp_clearing` avec le solde chez le PSP (quotidien).
 - [ ] Alerte de dépense SMS et plafond global (décision 2, §7) : **non codés**
 - [ ] Alerte sur les erreurs 5xx et les journaux `[refund]`, `[pay]`, `[sms]` (les messages n'ont pas de données personnelles)

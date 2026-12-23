@@ -30,6 +30,7 @@ import type { DataLayer } from "./types";
 import { cleanFollowValue, followKey, followLimitError, FOLLOW_MAX, FOR_YOU_MAX, priceSortKey, type FollowKind } from "../discovery";
 import { USD_CDF_PLACEHOLDER } from "../money";
 import { cleanLine } from "../text";
+import { allowedOutcomes, checkMismatchDecision, MISMATCH_CLOSED_LIMIT, type MismatchKind, type PaymentMismatch } from "../mismatch";
 import { seedAreas, seedCategories, seedItems, seedUsers } from "./seed";
 
 export interface FakeOptions {
@@ -240,6 +241,35 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
     const u = users.get(id);
     return u ? publicProfile(u) : { id, displayName: "Membre supprimé", bio: "", areaId: null, verificationLevel: "none", ratingAvg: null, ratingCount: 0 };
   };
+
+  // ---- écarts de montant annoncés par le fournisseur
+  interface MismatchRec {
+    id: string; kind: MismatchKind; targetId: string; providerRef: string; expectedMinor: number; expectedCurrency: Currency;
+    receivedMinor: number | null; receivedCurrency: Currency | null; occurrences: number; createdAt: number;
+    resolvedAt: number | null; resolvedBy: string | null; outcome: PaymentMismatch["outcome"]; note: string | null;
+  }
+  const mismatches: MismatchRec[] = [];
+  function traceMismatch(kind: MismatchKind, target: { id: string; amountMinor: number; currency: Currency }, ev: ProviderEvent) {
+    const open = mismatches.find((m) => m.kind === kind && m.targetId === target.id && m.resolvedAt === null);
+    const received = { receivedMinor: ev.amountMinor ?? null, receivedCurrency: ev.currency ?? null };
+    if (open) Object.assign(open, received, { occurrences: open.occurrences + 1 });
+    else mismatches.push({
+      id: randomUUID(), kind, targetId: target.id, providerRef: ev.providerRef, expectedMinor: target.amountMinor, expectedCurrency: target.currency, ...received,
+      occurrences: 1, createdAt: now(), resolvedAt: null, resolvedBy: null, outcome: null, note: null,
+    });
+  }
+  function mismatchView(m: MismatchRec): PaymentMismatch {
+    const pay = m.kind === "payment" ? payments.get(m.targetId)! : null;
+    const target = pay ?? payouts.get(m.targetId)!;
+    const order = pay ? orders.get(pay.orderId)! : null;
+    return {
+      id: m.id, kind: m.kind, targetId: m.targetId, memberName: profileOf(order ? order.buyerId : payouts.get(m.targetId)!.userId).displayName,
+      orderId: order?.id ?? null, itemTitle: order ? (items.get(order.itemIds[0])?.title ?? null) : null, method: target.method, providerRef: m.providerRef,
+      expectedMinor: m.expectedMinor, expectedCurrency: m.expectedCurrency, receivedMinor: m.receivedMinor, receivedCurrency: m.receivedCurrency,
+      occurrences: m.occurrences, createdAt: m.createdAt, outcomes: m.resolvedAt === null ? allowedOutcomes(m.kind, target.status) : [],
+      resolvedAt: m.resolvedAt, resolvedByName: m.resolvedBy ? profileOf(m.resolvedBy).displayName : null, outcome: m.outcome, note: m.note,
+    };
+  }
 
   function schedule(ev: ProviderEvent) {
     if (!autoComplete) {
@@ -928,7 +958,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       pay.providerRef = providerRef;
       pay.status = "pending_user";
       const ok = FakeMobileMoneyProvider.outcomeFor(msisdn) === "succeeded";
-      schedule({ eventId: `evt_${randomUUID()}`, type: ok ? "collection.succeeded" : "collection.failed", providerRef, amountMinor: pay.amountMinor, currency: pay.currency, failureCode: ok ? undefined : "INSUFFICIENT_FUNDS" });
+      schedule({ eventId: `evt_${randomUUID()}`, type: ok ? "collection.succeeded" : "collection.failed", providerRef, amountMinor: FakeMobileMoneyProvider.announced(pay.amountMinor, pay.msisdn), currency: pay.currency, failureCode: ok ? undefined : "INSUFFICIENT_FUNDS" });
       return pay;
     },
 
@@ -1086,6 +1116,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
           pay.status = "failed";
           pay.failureCode = "AMOUNT_MISMATCH";
           console.error("[pay] montant annoncé différent du montant attendu", pay.id);
+          traceMismatch("payment", pay, ev);
           return { duplicate: false };
         }
         pay.status = "succeeded";
@@ -1116,6 +1147,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       if (payout.status === "paid" || payout.status === "failed") return { duplicate: true };
       if (ev.type === "payout.succeeded" && !amountMatches(ev, payout)) {
         console.error("[payout] montant annoncé différent du montant attendu", payout.id);
+        traceMismatch("payout", payout, ev);
         return { duplicate: false }; // reste « en traitement »
       }
       if (ev.type === "payout.succeeded") {
@@ -1577,7 +1609,7 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       payout.providerRef = providerRef;
       payout.status = "processing";
       const ok = FakeMobileMoneyProvider.outcomeFor(msisdn) === "succeeded";
-      schedule({ eventId: `evt_${randomUUID()}`, type: ok ? "payout.succeeded" : "payout.failed", providerRef, amountMinor: payout.amountMinor, currency: payout.currency, failureCode: ok ? undefined : "ACCOUNT_BLOCKED" });
+      schedule({ eventId: `evt_${randomUUID()}`, type: ok ? "payout.succeeded" : "payout.failed", providerRef, amountMinor: FakeMobileMoneyProvider.announced(payout.amountMinor, msisdn), currency: payout.currency, failureCode: ok ? undefined : "ACCOUNT_BLOCKED" });
       return payout;
     },
 
@@ -1765,6 +1797,36 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       settledCourier.add(orderId);
       post(courierSettleEntries(ctx("order", orderId, o.currency), due));
       return { orderId, amountMinor: due, currency: o.currency };
+    },
+
+    // ---- écarts de montant annoncés par le fournisseur
+    async listPaymentMismatches(staffId) {
+      requireRole(staffId, ["support", "admin"]);
+      return {
+        open: mismatches.filter((m) => m.resolvedAt === null).sort((a, b) => a.createdAt - b.createdAt).map(mismatchView),
+        closed: mismatches.filter((m) => m.resolvedAt !== null).sort((a, b) => b.resolvedAt! - a.resolvedAt!).slice(0, MISMATCH_CLOSED_LIMIT).map(mismatchView),
+      };
+    },
+    async resolvePaymentMismatch(staffId, mismatchId, { outcome, note }) {
+      requireRole(staffId, ["support", "admin"]);
+      const m = mismatches.find((x) => x.id === mismatchId);
+      if (!m) throw notFound("Écart");
+      if (m.resolvedAt !== null) throw new AppError("INVALID_STATE", "Cet écart est déjà traité.", 409);
+      const status = (m.kind === "payment" ? payments : payouts).get(m.targetId)!.status;
+      const why = checkMismatchDecision(m.kind, status, outcome, note);
+      const payout = m.kind === "payout" ? payouts.get(m.targetId)! : null;
+      const at = now();
+      if (payout && outcome === "payout_paid") {
+        payout.status = "paid";
+        payout.paidAt = at;
+        post(payoutPaidEntries(ctx("payout", payout.id, payout.currency), { userId: payout.userId, amountMinor: payout.amountMinor }));
+      } else if (payout && outcome === "payout_failed") {
+        payout.status = "failed";
+        payout.failureCode = "AMOUNT_MISMATCH";
+        post(payoutFailedEntries(ctx("payout", payout.id, payout.currency), { userId: payout.userId, amountMinor: payout.amountMinor, feeMinor: payout.feeMinor }));
+      }
+      Object.assign(m, { outcome, note: why, resolvedAt: at, resolvedBy: staffId });
+      return mismatchView(m);
     },
 
     // ---- agent C : notifications

@@ -256,6 +256,7 @@ Deux exécutions : **couche factice** (`npm run test:e2e`) et **PostgreSQL** (`n
 | Offres (U) | H/E/N | offre, contre-offre, refus, expiration ; achat au prix négocié ; remboursement au prix négocié ; concurrence | e2e + contrat ×2 + PG |
 | Modération (V) | H/E/N | blocage permanent et sort des commandes ; correction sous 24 h ; retrait automatique ; photo obligatoire | e2e + contrat ×2 + PG |
 | Paiement | N | montant ou devise différents ou absents : commande non payée, retrait non soldé, écart journalisé | contrat ×2 + unitaires |
+| PM-H1, H2, N1 | H/N | écran des écarts de paiement : liste, saisie contrôlée, décision unique ; retrait non versé rendu au membre ; membre et modération refusés ; décisions et webhook simultanés | e2e + contrat ×2 + PG |
 | F03-E7 | E | réseau lent : message et preuve de litige affichés dès l'accord du serveur, une seule fois | e2e |
 | Poids | N | aucun composant du navigateur n'importe un catalogue de textes | unitaire |
 

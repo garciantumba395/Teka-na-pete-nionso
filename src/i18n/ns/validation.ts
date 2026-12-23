@@ -59,6 +59,7 @@ export default defineNamespace({
     price_max: "Ce prix dépasse le maximum autorisé pour une annonce.",
     brand_40: "La marque est limitée à 40 caractères.",
     size_20: "La taille est limitée à 20 caractères.",
+    mismatch_note: "Indique ce que tu as vérifié (5 à 500 caractères).",
   },
   en: {
     request_invalid: "Invalid request.",
@@ -114,6 +115,7 @@ export default defineNamespace({
     price_max: "This price is above the maximum allowed for a listing.",
     brand_40: "The brand is limited to 40 characters.",
     size_20: "The size is limited to 20 characters.",
+    mismatch_note: "Describe what you checked (5 to 500 characters).",
   },
   ln: {
     phone_short: "Nimero ezali mokuse.",
@@ -188,5 +190,6 @@ export default defineNamespace({
     price_max: "Bei hii inazidi kiwango cha juu kinachoruhusiwa kwa tangazo.",
     brand_40: "Chapa imepunguzwa hadi herufi 40.",
     size_20: "Saizi imepunguzwa hadi herufi 20.",
+    mismatch_note: "Eleza ulichokagua (herufi 5 hadi 500).",
   },
 });

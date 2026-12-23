@@ -1,6 +1,7 @@
 import { z, type ZodType } from "zod";
 import { AppError } from "./types";
 import { cleanLine, cleanText } from "./text";
+import { MISMATCH_NOTE_MAX, MISMATCH_NOTE_MIN, MISMATCH_OUTCOMES } from "./mismatch";
 import { PHOTO_INVALID_MESSAGE, PHOTO_MAX_CHARS } from "./photos";
 
 // Validation SERVEUR de toutes les entrées. Le client valide pour le confort, jamais pour la sécurité.
@@ -78,6 +79,11 @@ export const disputeResolve = z.object({
   outcome: z.enum(["refund_buyer", "release_seller"], { message: "Choisis une décision." }),
   note: z.string().transform(cleanText).pipe(z.string().trim().max(1000)).optional(),
 });
+// ---- écarts de montant annoncés par le fournisseur
+export const mismatchResolve = z.object({
+  outcome: z.enum(MISMATCH_OUTCOMES, { message: "Choisis une décision." }),
+  note: z.string().transform(cleanText).pipe(z.string().trim().min(MISMATCH_NOTE_MIN, "Indique ce que tu as vérifié (5 à 500 caractères).").max(MISMATCH_NOTE_MAX, "Indique ce que tu as vérifié (5 à 500 caractères).")),
+}).strict();
 // ---- agent G : frais de livraison par coursier
 export const courierFeeModeInput = z.object({ mode: z.enum(["seller", "platform"], { message: "Choisis un mode." }) });
 export const reviewCreate = z.object({

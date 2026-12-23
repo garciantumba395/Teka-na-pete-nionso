@@ -13,6 +13,7 @@ import {
 import { USD_CDF_PLACEHOLDER } from "../../money";
 import { cleanFollowValue, followKey, followLimitError, FOLLOW_MAX, FOR_YOU_MAX, type Follows } from "../../discovery";
 import { cleanLine } from "../../text";
+import { allowedOutcomes, checkMismatchDecision, MISMATCH_CLOSED_LIMIT, type MismatchKind, type PaymentMismatch } from "../../mismatch";
 import { FakeMobileMoneyProvider } from "../../payments/fake-provider";
 import type { PaymentProvider } from "../../payments/provider";
 import { detectOffPlatform, MESSAGE_MAX } from "../../messaging";
@@ -75,6 +76,25 @@ const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
 const isUuid = (v: unknown): v is string => typeof v === "string" && UUID_RE.test(v);
 const ts = (n: number) => new Date(n);
 const notFound = (what: string) => new AppError("NOT_FOUND", `${what} introuvable.`, 404);
+/** Écart de montant avec l'opération, le membre concerné et l'article (paiement seulement). */
+const MISMATCH_SQL = `
+  select m.*, p.order_id, coalesce(p.status::text, po.status::text) as target_status, coalesce(p.method::text, po.method::text) as method,
+         mb.display_name as member_name, rb.display_name as resolved_by_name,
+         (select i.title from order_items oi join items i on i.id = oi.item_id where oi.order_id = p.order_id order by i.id limit 1) as item_title
+    from payment_mismatches m
+    left join payments p on m.kind = 'payment' and p.id = m.target_id
+    left join orders o on o.id = p.order_id
+    left join payouts po on m.kind = 'payout' and po.id = m.target_id
+    left join profiles mb on mb.id = coalesce(o.buyer_id, po.user_id)
+    left join profiles rb on rb.id = m.resolved_by`;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const mismatchOf = (r: any): PaymentMismatch => ({
+  id: r.id, kind: r.kind, targetId: r.target_id, memberName: r.member_name ?? "Membre supprimé", orderId: r.order_id ?? null, itemTitle: r.item_title ?? null,
+  method: r.method, providerRef: r.provider_ref, expectedMinor: Number(r.expected_minor), expectedCurrency: r.expected_currency,
+  receivedMinor: r.received_minor === null ? null : Number(r.received_minor), receivedCurrency: r.received_currency,
+  occurrences: r.occurrences, createdAt: r.created_at.getTime(), outcomes: r.resolved_at ? [] : allowedOutcomes(r.kind, r.target_status),
+  resolvedAt: r.resolved_at?.getTime() ?? null, resolvedByName: r.resolved_by_name ?? null, outcome: r.outcome, note: r.note,
+});
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 const likeEscape = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
 // ---- agent P : noms de catégories (jsonb {fr,en,ln,sw}) ; ne garde que les langues non vides autres que le français
@@ -1157,7 +1177,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
       const u = (await pool.query(`update payments set provider_ref = $2, status = 'pending_user' where id = $1 returning *`, [started.pay.id, providerRef])).rows[0];
       if (provider instanceof FakeMobileMoneyProvider) {
         const ok = FakeMobileMoneyProvider.outcomeFor(msisdn!) === "succeeded";
-        schedule({ eventId: `evt_${randomUUID()}`, type: ok ? "collection.succeeded" : "collection.failed", providerRef, amountMinor: started.pay.amountMinor, currency: started.pay.currency, failureCode: ok ? undefined : "INSUFFICIENT_FUNDS" });
+        schedule({ eventId: `evt_${randomUUID()}`, type: ok ? "collection.succeeded" : "collection.failed", providerRef, amountMinor: FakeMobileMoneyProvider.announced(started.pay.amountMinor, msisdn!), currency: started.pay.currency, failureCode: ok ? undefined : "INSUFFICIENT_FUNDS" });
       }
       return paymentOf(u);
     },
@@ -1323,9 +1343,15 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
         if (!fresh.rowCount) return { duplicate: true, matched: true }; // même événement déjà reçu
         await expireUnpaid(c);
         // Montant ou devise différents de l'attendu : aucun effet sur l'argent, trace pour rapprochement manuel avec le fournisseur.
-        const traceMismatch = (kind: "payment" | "payout", id: string, row: { amount_minor: number; currency: string }) => {
+        const traceMismatch = async (kind: MismatchKind, id: string, row: { amount_minor: number; currency: string }) => {
           console.error(`[${kind}] montant annoncé différent du montant attendu`, id);
-          return c.query(`insert into audit_log (action, target_type, target_id, meta) values ('provider_amount_mismatch', $1, $2, $3)`, [kind, id, JSON.stringify({
+          await c.query(
+            `insert into payment_mismatches (kind, target_id, provider_ref, expected_minor, expected_currency, received_minor, received_currency, created_at, last_seen_at)
+             values ($1,$2,$3,$4,$5,$6,$7,$8,$8)
+             on conflict (kind, target_id) where resolved_at is null
+             do update set occurrences = payment_mismatches.occurrences + 1, received_minor = excluded.received_minor, received_currency = excluded.received_currency, last_seen_at = excluded.last_seen_at`,
+            [kind, id, ev.providerRef, row.amount_minor, row.currency, ev.amountMinor ?? null, ev.currency ?? null, ts(now())]);
+          await c.query(`insert into audit_log (action, target_type, target_id, meta) values ('provider_amount_mismatch', $1, $2, $3)`, [kind, id, JSON.stringify({
             eventId: ev.eventId, providerRef: ev.providerRef, expectedMinor: row.amount_minor, expectedCurrency: row.currency,
             receivedMinor: ev.amountMinor ?? null, receivedCurrency: ev.currency ?? null,
           })]);
@@ -1647,6 +1673,42 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
         await c.query(`insert into courier_settlements (order_id, settled_by, amount_minor, currency, settled_at) values ($1,$2,$3,$4,$5)`, [orderId, staffId, due, order.currency, ts(now())]);
         await post(c, courierSettleEntries(ctx("order", orderId, order.currency), due));
         return { orderId, amountMinor: due, currency: order.currency };
+      });
+    },
+
+    // ---- écarts de montant annoncés par le fournisseur
+    async listPaymentMismatches(staffId) {
+      await requireRole(pool, staffId, ["support", "admin"]);
+      const [open, closed] = await Promise.all([
+        pool.query(`${MISMATCH_SQL} where m.resolved_at is null order by m.created_at, m.id limit 200`),
+        pool.query(`${MISMATCH_SQL} where m.resolved_at is not null order by m.resolved_at desc, m.id limit ${MISMATCH_CLOSED_LIMIT}`),
+      ]);
+      return { open: open.rows.map(mismatchOf), closed: closed.rows.map(mismatchOf) };
+    },
+    async resolvePaymentMismatch(staffId, mismatchId, { outcome, note }) {
+      await requireRole(pool, staffId, ["support", "admin"]);
+      if (!isUuid(mismatchId)) throw notFound("Écart");
+      return withTx(pool, async (c) => {
+        const m = (await c.query(`select kind, target_id from payment_mismatches where id = $1`, [mismatchId])).rows[0];
+        if (!m) throw notFound("Écart");
+        // Même ordre de verrous que handleProviderEvent (l'opération, puis l'écart) : pas d'interblocage avec un webhook simultané.
+        const target = (await c.query(`select * from ${m.kind === "payment" ? "payments" : "payouts"} where id = $1 for update`, [m.target_id])).rows[0];
+        const live = (await c.query(`select resolved_at from payment_mismatches where id = $1 for update`, [mismatchId])).rows[0];
+        if (!target || !live) throw notFound("Écart");
+        if (live.resolved_at) throw new AppError("INVALID_STATE", "Cet écart est déjà traité.", 409);
+        const why = checkMismatchDecision(m.kind, target.status, outcome, note);
+        const at = ts(now());
+        if (outcome === "payout_paid") {
+          await c.query(`update payouts set status = 'paid', paid_at = $2 where id = $1`, [target.id, at]);
+          await post(c, payoutPaidEntries(ctx("payout", target.id, target.currency), { userId: target.user_id, amountMinor: target.amount_minor }));
+        } else if (outcome === "payout_failed") {
+          await c.query(`update payouts set status = 'failed', failure_code = 'AMOUNT_MISMATCH' where id = $1`, [target.id]);
+          await post(c, payoutFailedEntries(ctx("payout", target.id, target.currency), { userId: target.user_id, amountMinor: target.amount_minor, feeMinor: target.fee_minor }));
+        }
+        await c.query(`update payment_mismatches set outcome = $2, note = $3, resolved_at = $4, resolved_by = $5 where id = $1`, [mismatchId, outcome, why, at, staffId]);
+        await c.query(`insert into audit_log (actor_id, action, target_type, target_id, meta) values ($1, 'payment_mismatch_resolved', $2, $3, $4)`,
+          [staffId, m.kind, target.id, JSON.stringify({ mismatchId, outcome, note: why })]);
+        return mismatchOf((await c.query(`${MISMATCH_SQL} where m.id = $1`, [mismatchId])).rows[0]);
       });
     },
 
@@ -2024,7 +2086,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
       const u = (await pool.query(`update payouts set provider = $3, provider_ref = $2, status = 'processing' where id = $1 returning *`, [created.payout.id, providerRef, provider.name])).rows[0];
       if (provider instanceof FakeMobileMoneyProvider) {
         const ok = FakeMobileMoneyProvider.outcomeFor(msisdn) === "succeeded";
-        schedule({ eventId: `evt_${randomUUID()}`, type: ok ? "payout.succeeded" : "payout.failed", providerRef, amountMinor: created.payout.amountMinor, currency: created.payout.currency, failureCode: ok ? undefined : "ACCOUNT_BLOCKED" });
+        schedule({ eventId: `evt_${randomUUID()}`, type: ok ? "payout.succeeded" : "payout.failed", providerRef, amountMinor: FakeMobileMoneyProvider.announced(created.payout.amountMinor, msisdn), currency: created.payout.currency, failureCode: ok ? undefined : "ACCOUNT_BLOCKED" });
       }
       return payoutOf(u);
     },

@@ -1,4 +1,5 @@
 import type { CourierFeeMode } from "../fees";
+import type { MismatchOutcome, PaymentMismatch } from "../mismatch";
 import type {
   Area,
   CourierDue,
@@ -196,6 +197,12 @@ export interface DataLayer {
 
   // Portefeuille
   getWallet(userId: string): Promise<Wallet>;
+
+  // Écarts de montant annoncés par le fournisseur (support, admin)
+  /** Écarts à traiter (les plus anciens d'abord) et dernières décisions. */
+  listPaymentMismatches(staffId: string): Promise<{ open: PaymentMismatch[]; closed: PaymentMismatch[] }>;
+  /** Clôt un écart une seule fois, avec justification. Sur un retrait bloqué, solde le retrait ou rend l'argent au membre. */
+  resolvePaymentMismatch(staffId: string, mismatchId: string, input: { outcome: MismatchOutcome; note: string }): Promise<PaymentMismatch>;
 
   // ---- agent G : frais de livraison par coursier
   /** Mode courant : `seller` (le vendeur règle le coursier) ou `platform` (la plateforme règle). */

@@ -138,6 +138,9 @@ export default defineNamespace({
     review_not_waiting: "Cette annonce n'attend pas de vérification.",
     review_own_listing: "Tu ne peux pas décider de ta propre annonce.",
     dispute_photo_required: "Ajoute au moins une photo de l'article abîmé.",
+    nf_mismatch: "Écart introuvable.",
+    mismatch_handled: "Cet écart est déjà traité.",
+    mismatch_not_possible: "Cette décision n'est pas possible dans l'état actuel de l'opération.",
   },
   en: {
     internal: "Something went wrong. Try again in a moment.",
@@ -271,6 +274,9 @@ export default defineNamespace({
     review_not_waiting: "This listing isn't waiting for review.",
     review_own_listing: "You can't decide on your own listing.",
     dispute_photo_required: "Add at least one photo of the damaged item.",
+    nf_mismatch: "Mismatch not found.",
+    mismatch_handled: "This mismatch has already been handled.",
+    mismatch_not_possible: "This decision is not possible in the operation's current state.",
   },
   ln: {
     internal: "Likambo ebimi. Meka lisusu sima na mwa ntango.",
@@ -408,5 +414,8 @@ export default defineNamespace({
     follow_size_long: "Saizi imepunguzwa hadi herufi {max}.",
     follow_limit_brands: "Unaweza kufuata chapa {max} kwa upeo. Ondoa moja kabla ya kuongeza.",
     follow_limit_sizes: "Unaweza kufuata saizi {max} kwa upeo. Ondoa moja kabla ya kuongeza.",
+    nf_mismatch: "Tofauti haikupatikana.",
+    mismatch_handled: "Tofauti hii tayari imeshughulikiwa.",
+    mismatch_not_possible: "Uamuzi huu hauwezekani kwa hali ya sasa ya muamala.",
   },
 });

@@ -89,7 +89,7 @@ Origine côté test : `apiPay` fabriquait ses clés avec `Date.now()` et un comp
 Étapes : envoyer un événement signé `collection.succeeded` d'un autre montant, d'une autre devise, ou sans montant.
 Attendu : commande non payée. Réel : commande « payée » et séquestre crédité du total ; même chose pour un retrait marqué « payé ».
 Correction : montant et devise exigés sur tout événement `*.succeeded` (422 sinon) et comparés à l'attendu, y compris au rattrapage. Écart : paiement `failed` / `AMOUNT_MISMATCH`, retrait laissé « en traitement », aucune écriture au grand livre, trace `provider_amount_mismatch` dans `audit_log`. Le bon événement reste accepté ensuite.
-Reste à faire : écran d'assistance pour ces écarts ; d'ici là, requête sur `audit_log`. L'argent reçu à tort est à rembourser à la main chez le PSP.
+Suite : écran d'assistance `/staff/payment-mismatches` (migration 0016). L'argent reçu à tort reste à rembourser à la main chez le PSP, puis à noter sur cet écran.
 
 ### BUG-013 : données de démonstration possibles dans une base réelle
 - Gravité : **S3**. Lancé sans `NODE_ENV=production` avec l'adresse de la base de production, `seed-demo` y créait de faux membres et des comptes d'assistance connus.

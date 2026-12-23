@@ -33,9 +33,9 @@ Date : 2026-12-23 · après la tranche 5 (multilingue, offres de prix, modérati
 2. **Avis juridique** : `replica/decisions/03`, en premier la question du séquestre (agrément ou licence du fournisseur de paiement), avant de signer.
 3. **Test sur un vrai téléphone** (service worker, installation, appareil photo, photos HEIC, 3G lente) : `replica/decisions/04`. **À faire par vous.**
 4. **Relecture du swahili et du lingala** par des locuteurs natifs, en priorité : code de remise, remboursements, retraits, SMS. Puis traduire les écrans récents, encore en français et en anglais seulement.
-5. **Écran d'assistance pour les écarts de montant** signalés par le fournisseur de paiement : ils sont bloqués et journalisés (`audit_log`), mais aucun écran ne les montre.
+5. **Relance automatique des remboursements refusés par le fournisseur** : ils sont journalisés (`refund_failed`), mais aucun écran ne les montre et rien ne les relance.
 
-Fait depuis la version précédente : contrôle du montant et de la devise des paiements (BUG-012), multilingue, offres de prix.
+Fait depuis la version précédente : écran d'assistance pour les écarts de paiement, contrôle du montant et de la devise des paiements (BUG-012), multilingue, offres de prix.
 
 Ensuite : carte de recherche, retours, compte Pro. Puis `/replica-entrepreneur` pour le positionnement : la parité fonctionnelle du cœur est atteinte.
 

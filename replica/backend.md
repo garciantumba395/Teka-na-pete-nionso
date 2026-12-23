@@ -109,6 +109,9 @@ select o.id from orders o left join shipments s on s.order_id = o.id
 -- 4. Remboursements refusés par le PSP, à relancer à la main
 select created_at, meta from audit_log where action = 'refund_failed' order by created_at desc;
 
+-- 4 bis. Écarts de montant à traiter par l'assistance (écran /staff/payment-mismatches)
+select kind, target_id, expected_minor, received_minor, created_at from payment_mismatches where resolved_at is null order by created_at;
+
 -- 5. Rapprochement : psp_clearing doit correspondre au solde chez le PSP
 select currency, sum(amount_minor) from ledger_entries where account = 'psp_clearing' group by currency;
 ```
@@ -131,8 +134,9 @@ npm run test:pg                                       # 131 tests, sur une base 
 2. **Retrait vers n'importe quel numéro** : un compte compromis peut retirer l'argent vers un autre numéro. Piste : limiter les retraits au numéro vérifié, ou exiger un second code pour tout nouveau numéro, plus un délai avant le premier retrait.
 3. **Frais du PSP à régler** : le compte `psp_fees` s'alimente à chaque retrait mais n'est jamais soldé. À traiter avec le modèle de facturation du PSP.
 4. **Remboursements chez le PSP** : si l'appel échoue après l'écriture comptable, il est seulement journalisé dans `audit_log` (requête 4). Une file de relance automatique reste à faire.
-5. **CSP** : `script-src 'unsafe-inline'` (hydratation de Next.js). Une CSP à nonce via un middleware est l'amélioration prévue.
-6. **Photos en base** : pratique pour démarrer, coûteuse en volume et en sauvegardes. Migrer vers un stockage objet avant la croissance.
+5. **Écarts de montant** : une seule personne de l'assistance peut clore un retrait bloqué. « Non versé » rend l'argent au membre : si le fournisseur l'avait en fait versé, il serait payé deux fois. Protections : confirmation, justification obligatoire, journal (`payment_mismatch_resolved`). Double validation au-dessus d'un seuil : non construite.
+6. **CSP** : `script-src 'unsafe-inline'` (hydratation de Next.js). Une CSP à nonce via un middleware est l'amélioration prévue.
+7. **Photos en base** : pratique pour démarrer, coûteuse en volume et en sauvegardes. Migrer vers un stockage objet avant la croissance.
 7. **Pooler en mode transaction** : les verrous consultatifs transactionnels et les transactions fonctionnent ; les migrations exigent une connexion directe.
 8. **Pas de double authentification, pas de détection d'appareil inhabituel.**
 9. **Le fournisseur factice reste utilisable avec `ALLOW_FAKE_PAYMENTS=1`** : drapeau explicite, mais dangereux. Ne jamais le définir avec de vrais clients.

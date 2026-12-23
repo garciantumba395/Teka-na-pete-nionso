@@ -124,6 +124,11 @@ export function defineA11y(label: string) {
       const admin = await makeActor("Admin access", adminPhone()); // agent G
       await check("S12 assistance : litige avec preuves", staff.page, `/staff/disputes/${disputeId}`);
       await check("Frais de livraison à régler (assistance)", staff.page, "/staff/courier-fees"); // agent G
+      // écart de paiement : le numéro « 9099 » fait annoncer un montant faux par le fournisseur factice
+      const wrong = await apiOrder(buyer.request, (await apiListing(seller.request)).id);
+      await apiPay(buyer.request, wrong, "0821009099");
+      await expect.poll(async () => ((await (await staff.request.get("/api/v1/staff/payment-mismatches")).json()).open as { orderId: string }[]).some((m) => m.orderId === wrong), { timeout: 10_000 }).toBe(true);
+      await check("Écarts de paiement (assistance, erreur de saisie)", staff.page, "/staff/payment-mismatches", async () => { await staff.page.getByRole("button", { name: "Clôturer l'écart" }).first().click(); await staff.page.getByRole("alert").filter({ hasText: "Choisis une décision." }).waitFor(); });
       // ---- agent V : membres bloqués, annonce masquée et sa correction
       await check("Membres bloqués (assistance)", staff.page, "/staff/banned");
       const masked = await apiListing(seller.request);
