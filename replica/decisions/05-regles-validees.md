@@ -11,6 +11,7 @@ Validées par le porteur du projet le 23/12/2026, pour le pilote.
 | Frais du coursier | le vendeur les reçoit et paie le coursier (`courier_fee_mode` = vendeur) | réglage administrateur |
 | Retrait bloqué par un écart de montant | à partir de 100 $ : une personne propose la clôture, une autre la confirme | table `settings` (`mismatch_review_usd_minor`, en cents), défaut dans `src/lib/fees.ts` |
 | Taux de change | 1 $ = 2 350 FC, taux fixe ; sert au plafond par article, au tri et au filtre de prix, et au seuil de double validation (235 000 FC) | `USD_CDF_RATE` dans `src/lib/money.ts` |
+| Tarifs en francs | alignés sur le taux : protection minimum 1 175 FC, retrait minimum 11 750 FC, livraison 4 700 / 9 400 / 28 200 FC. Les montants en dollars restent provisoires | `src/lib/fees.ts`, puis table `settings` (qui fait foi en base) |
 
 ## Points restés ouverts
 

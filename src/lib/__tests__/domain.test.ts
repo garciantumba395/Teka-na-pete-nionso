@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatMoney, parseMoneyInput, toUsdMinor } from "../money";
-import { payoutFee, protectionFee } from "../fees";
+import { FEES, payoutFee, protectionFee } from "../fees";
 import {
   assertBalanced,
   holdEntries,
@@ -169,6 +169,11 @@ describe("validation d'annonce", () => {
   it("refuse titre court, catégorie non vendable, sans photo", () => {
     const e = validateListing({ ...ok, title: "ab", categoryId: "c0", photos: [] }, cats);
     expect(Object.keys(e).sort()).toEqual(["categoryId", "photos", "title"]);
+  });
+  it("tarifs en francs : alignés sur 2 350 FC pour 1 $, en francs entiers", () => {
+    const g = FEES.shippingGrid;
+    const cdf = [FEES.buyerProtection.fixedMinor, FEES.payout.minMinor, g.sameCommune, g.sameCity, g.otherCity].map((m) => m.CDF / 100);
+    expect(cdf).toEqual([1175, 11_750, 4700, 9400, 28_200]);
   });
   it("applique le plafond de valeur dans les deux devises", () => {
     expect(validateListing({ ...ok, priceMinor: 100_001 }, cats).priceMinor).toMatch(/maximum/);

@@ -2603,7 +2603,7 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
 
       it("plafond appliqué aussi en francs : le total converti est comparé au maximum", async () => {
         const buyer = await signup("0821000409", "Acheteur Francs");
-        const items = await lot(3, 100_000_000, { currency: "CDF" }); // 1 000 000 FC chacun, soit environ 357 $ : trois dépassent 1 000 $
+        const items = await lot(3, 100_000_000, { currency: "CDF" }); // 1 000 000 FC chacun, soit environ 426 $ : trois dépassent 1 000 $
         expect(code(await rejects(data.createOrder(buyer.id, { itemIds: items.map((i) => i.id), ...handDelivery })))).toBe("ORDER_TOO_LARGE");
         const two = await data.createOrder(buyer.id, { itemIds: items.slice(0, 2).map((i) => i.id), ...handDelivery });
         expect(two.currency).toBe("CDF");

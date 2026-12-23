@@ -214,3 +214,4 @@ Même méthode que la tranche 3 : copies de travail isolées, un brief commun (`
 
 - **1 $ = 2 350 FC**, fixé par le porteur du projet (2 800 FC auparavant, provisoire). Une seule constante : `USD_CDF_RATE` ; la couche factice avait encore une copie en dur, retirée.
 - Le taux ne convertit aucun paiement : une commande se paie dans la devise de l'annonce.
+- **Tarifs en francs alignés** sur ce taux : ils se calculent depuis le montant en dollars (`atRate`, `src/lib/fees.ts`). **Migration 0018** : met à jour les anciennes valeurs en base, garde celles que l'équipe a changées. Si le taux change, `settings` est à mettre à jour aussi.

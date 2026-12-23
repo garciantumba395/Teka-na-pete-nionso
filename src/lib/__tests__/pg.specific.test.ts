@@ -273,6 +273,21 @@ suite("PostgreSQL : comportements propres à la base", () => {
     expect((await data.listPaymentMismatches(S("user-support-1"))).reviewFromUsdMinor).toBe(5000);
   });
 
+  it("migration 0018 : anciens tarifs en francs alignés, tarif déjà personnalisé conservé, rejouable", async () => {
+    const sql = readFileSync(join(MIGRATIONS, "0018_cdf_fees_at_rate.sql"), "utf8");
+    const fresh = await env.pool.query(`select key, value from settings where key in ('buyer_protection','payout_fee','shipping_grid') order by key`);
+    await env.pool.query(`update settings set value = jsonb_set(value, '{fixed_minor,CDF}', '100000') where key = 'buyer_protection'`);
+    await env.pool.query(`update settings set value = jsonb_set(value, '{min_minor,CDF}', '1000000') where key = 'payout_fee'`);
+    await env.pool.query(`update settings set value = value || '{"sameCommune":{"USD":200,"CDF":500000},"sameCity":{"USD":400,"CDF":1000000},"otherCity":{"USD":1200,"CDF":3000000}}' where key = 'shipping_grid'`);
+    await env.pool.query(sql);
+    await env.pool.query(sql);
+    const after = await env.pool.query(`select key, value from settings where key in ('buyer_protection','payout_fee','shipping_grid') order by key`);
+    expect(after.rows).toEqual(fresh.rows); // même résultat que le seed d'une base neuve
+    await env.pool.query(`update settings set value = jsonb_set(value, '{sameCity,CDF}', '777700') where key = 'shipping_grid'`);
+    await env.pool.query(sql);
+    expect((await env.pool.query(`select value #> '{sameCity,CDF}' as v from settings where key = 'shipping_grid'`)).rows[0].v).toBe(777_700);
+  });
+
   it("migration 0016 : les écarts déjà journalisés sont repris, un par opération, avec le dernier montant", async () => {
     const sql = readFileSync(join(MIGRATIONS, "0016_payment_mismatches.sql"), "utf8");
     const backfill = sql.slice(sql.indexOf("insert into payment_mismatches"), sql.indexOf("-- Même traitement"));

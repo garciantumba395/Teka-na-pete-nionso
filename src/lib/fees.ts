@@ -1,3 +1,4 @@
+import { USD_CDF_RATE } from "./money";
 import type { Currency } from "./types";
 
 export interface FeeConfig {
@@ -34,9 +35,12 @@ export type ShippingZone = "sameCommune" | "sameCity" | "otherCity";
 
 // VALEURS PAR DÉFAUT = PLACEHOLDERS, sauf celles marquées « validé » : elles ne viennent PAS de Vinted (non lues) et ne sont pas décidées.
 // Avec la couche PostgreSQL, la table `settings` fait foi et surcharge ces valeurs (voir data/pg/settings.ts).
+/** Tarif fixé en cents USD ; le montant en francs suit le taux de change (validé le 23/12/2026). */
+const atRate = (usdMinor: number): Record<Currency, number> => ({ USD: usdMinor, CDF: usdMinor * USD_CDF_RATE });
+
 export const FEES: FeeConfig = {
-  buyerProtection: { pctBps: 500, fixedMinor: { USD: 50, CDF: 100_000 } }, // 5 %, minimum 0,50 $ / 1 000 FC
-  payout: { pctBps: 100, minMinor: { USD: 500, CDF: 1_000_000 } },
+  buyerProtection: { pctBps: 500, fixedMinor: atRate(50) }, // 5 %, minimum 0,50 $ / 1 175 FC
+  payout: { pctBps: 100, minMinor: atRate(500) }, // 1 %, minimum 5 $ / 11 750 FC
   maxItemValueUsdMinor: 100_000, // 1 000 USD, plafond à décider pour la RDC
   orderPaymentTtlMs: 15 * 60 * 1000,
   handoverMaxAttempts: 5,
@@ -47,9 +51,9 @@ export const FEES: FeeConfig = {
   cancelRequestTtlMs: 3 * 86_400_000, // PLACEHOLDER : 3 jours
   // PLACEHOLDERS : à fixer avec les coursiers partenaires. Montants en unités mineures (cents / centimes de franc).
   shippingGrid: {
-    sameCommune: { USD: 200, CDF: 500_000 },
-    sameCity: { USD: 400, CDF: 1_000_000 },
-    otherCity: { USD: 1200, CDF: 3_000_000 },
+    sameCommune: atRate(200), // 4 700 FC
+    sameCity: atRate(400), // 9 400 FC
+    otherCity: atRate(1200), // 28 200 FC
   },
   courierStaleMs: 10 * 86_400_000, // PLACEHOLDER : 10 jours
   courierFeeMode: "seller", // DÉCISION PAR DÉFAUT, modifiable par le propriétaire du produit (settings.courier_fee_mode)
