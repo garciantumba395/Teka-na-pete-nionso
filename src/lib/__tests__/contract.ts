@@ -416,6 +416,45 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
         expect((await env.ledger()).length).toBe(before);
         expect((await data.listRefundIssues(support)).closed.map((r) => r.id)).toEqual([id]);
       });
+      it("à partir de 100 $ : une personne propose, une autre confirme ; aucune relance entre-temps", async () => {
+        const admin = S("user-admin-1");
+        const { order, seller } = await paidOrder("Acheteur", "+243821111111", 9_524); // 95,24 $ + 5 % = 100 $
+        expect(order.totalMinor).toBe(10_000);
+        env.provider.refundMode = "refuse";
+        await data.cancelOrder(order.id, seller.id);
+        const { id } = await only();
+        const p = await data.settleRefundManually(support, id, "Transfert n° 77");
+        expect(p).toMatchObject({ status: "failed", needsSecond: true, settledAt: null, proposal: { note: "Transfert n° 77", mine: true } });
+        env.provider.refundMode = "ok";
+        env.advance(10 * 86_400_000);
+        expect(await data.retryDueRefunds()).toEqual({ sent: 0, failed: 0 });
+        for (const who of [support, admin]) expect(code(await rejects(data.retryRefund(who, id)))).toBe("INVALID_STATE");
+        expect(code(await rejects(data.settleRefundManually(admin, id, "Contournement")))).toBe("INVALID_STATE");
+        expect(env.refunds()).toBe(0);
+        const at = p.proposal!.at;
+        expect(code(await rejects(data.reviewRefund(support, id, { action: "confirm", proposedAt: at })))).toBe("SECOND_PERSON_REQUIRED");
+        expect(code(await rejects(data.reviewRefund(admin, id, { action: "confirm", proposedAt: at + 1 })))).toBe("INVALID_STATE");
+        expect(code(await rejects(data.reviewRefund(seller.id, id, { action: "confirm", proposedAt: at })))).toBe("NOT_FOUND");
+        expect((await data.listRefundIssues(admin)).open[0].proposal).toMatchObject({ mine: false });
+        expect(await data.reviewRefund(admin, id, { action: "confirm", proposedAt: at })).toMatchObject({ status: "manual", note: "Transfert n° 77", settledAt: env.now(), proposal: { mine: false } });
+        expect(code(await rejects(data.reviewRefund(admin, id, { action: "confirm", proposedAt: at })))).toBe("INVALID_STATE");
+        expect(env.refunds()).toBe(0);
+      });
+      it("proposition refusée : motif gardé, plus de relance automatique, relance manuelle possible", async () => {
+        const { order, seller } = await paidOrder("Acheteur", "+243821111111", 20_000);
+        env.provider.refundMode = "refuse";
+        await data.cancelOrder(order.id, seller.id);
+        const { id } = await only();
+        expect(code(await rejects(data.reviewRefund(support, id, { action: "reject", note: "Rien à refuser" })))).toBe("INVALID_STATE");
+        await data.settleRefundManually(support, id, "Transfert n° 78");
+        expect(code(await rejects(data.reviewRefund(S("user-admin-1"), id, { action: "reject", note: " a " })))).toBe("VALIDATION");
+        expect(await data.reviewRefund(S("user-admin-1"), id, { action: "reject", note: "Aucun transfert trouvé" })).toMatchObject({ status: "failed", proposal: null, uncertain: true, nextAttemptAt: null, rejection: { note: "Aucun transfert trouvé" } });
+        env.provider.refundMode = "ok";
+        env.advance(10 * 86_400_000);
+        expect(await data.retryDueRefunds()).toEqual({ sent: 0, failed: 0 });
+        expect((await data.retryRefund(support, id)).status).toBe("sent");
+        expect(env.refunds()).toBe(1);
+      });
       it("deux relances simultanées : un seul appel au fournisseur", async () => {
         await failedRefund();
         const { id } = await only();
@@ -429,7 +468,7 @@ export function defineContract(label: string, factory: () => Promise<ContractEnv
         const { buyer, order, seller } = await paidOrder();
         await data.cancelOrder(order.id, seller.id);
         env.advance(REFUND_PENDING_GRACE_MS);
-        expect(await data.listRefundIssues(support)).toEqual({ open: [], closed: [] });
+        expect(await data.listRefundIssues(support)).toMatchObject({ open: [], closed: [] });
         for (const id of [buyer.id, seller.id]) {
           expect(code(await rejects(data.listRefundIssues(id)))).toBe("NOT_FOUND");
           expect(code(await rejects(data.retryRefund(id, S("x"))))).toBe("NOT_FOUND");

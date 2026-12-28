@@ -86,6 +86,10 @@ export const mismatchResolve = z.object({
   note: mismatchNote,
 }).strict();
 export const refundSettle = z.object({ note: mismatchNote }).strict();
+export const refundReview = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("confirm"), proposedAt: z.number().int().positive() }).strict(),
+  z.object({ action: z.literal("reject"), note: mismatchNote }).strict(),
+], { message: "Choisis une décision." });
 export const mismatchReview = z.discriminatedUnion("action", [
   z.object({ action: z.literal("confirm"), outcome: z.enum(MISMATCH_OUTCOMES, { message: "Choisis une décision." }) }).strict(),
   z.object({ action: z.literal("reject"), note: mismatchNote }).strict(),

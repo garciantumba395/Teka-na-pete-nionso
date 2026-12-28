@@ -260,6 +260,7 @@ Deux exécutions : **couche factice** (`npm run test:e2e`) et **PostgreSQL** (`n
 | PM-H3 | H/N | retrait de 100 $ ou plus : proposition sans effet, auteur empêché de confirmer, refus motivé, confirmation par une autre personne ; confirmations, refus et webhook simultanés | e2e + contrat ×2 + PG |
 | RF-H1 | H | remboursement refusé : visible par l'assistance, relancé, encore refusé, puis accepté | e2e + contrat ×2 |
 | RF-H2 | H | remboursé à la main : justification et confirmation obligatoires, une seule fois, aucun versement | e2e + contrat ×2 |
+| RF-H3 | H | dès 100 $ : proposition, auteur bloqué (écran et API), relance impossible, refus motivé, puis confirmation par une autre personne | e2e + contrat ×2 + PG |
 | RF-N1 | N | membre et modération : page et API introuvables ; saisie invalide | e2e + contrat ×2 |
 | RF-E1 | E | réponse perdue, relances simultanées, fournisseur sans anti-doublon, arrêt du serveur avant ou pendant l'envoi : jamais deux versements | contrat ×2 + PG |
 | F03-E7 | E | réseau lent : message et preuve de litige affichés dès l'accord du serveur, une seule fois | e2e |
@@ -267,13 +268,13 @@ Deux exécutions : **couche factice** (`npm run test:e2e`) et **PostgreSQL** (`n
 
 ## Couverture
 
-Exécution du 2026-12-23 sur la branche `claude/upbeat-noether-vq7x7j`, avec la relance des remboursements refusés : 277 tests Playwright par couche, les deux couches en même temps. Au passage complet, X-1 mobile a dépassé son budget de 3 min sur les deux couches (porté à 5 min) et F02-C3 a échoué sur la couche factice (non reproduit, voir `bugs.md`) ; les deux passent une fois relancés.
+Exécution du 2026-12-28 sur la branche `claude/upbeat-noether-vq7x7j`, avec la double validation des remboursements manuels : 278 tests Playwright par couche, les deux couches en même temps. Aucun échec, aucune erreur 500. F02-C3, instable lors de passages précédents, est passé ; sa cause reste inconnue (voir `bugs.md`).
 
 | Cible | Réussis | Échoués | Ignorés |
 | --- | --- | --- | --- |
-| Couche factice (`npm run test:e2e`) | 272 | 2, réussis à la relance | 3 |
-| PostgreSQL (`npm run test:e2e:pg`) | 274 | 1, réussi à la relance | 2 |
-| Unitaires + contrat des deux couches (`npm run test:pg`) | 663 | 0 | 0 |
+| Couche factice (`npm run test:e2e`) | 275 | 0 | 3 |
+| PostgreSQL (`npm run test:e2e:pg`) | 276 | 0 | 2 |
+| Unitaires + contrat des deux couches (`npm run test:pg`) | 668 | 0 | 0 |
 
 - **Ignorés** : par construction (contrôle fait une seule fois sur mobile ; vérifications de base seulement sur PostgreSQL).
 - **Instabilité** : sous forte charge (plusieurs agents en parallèle), quelques tests échouent par intermittence (voir `bugs.md`) ; sur machine calme, deux passages complets consécutifs sans échec. À savoir pour l'intégration continue : ne pas lancer plusieurs suites sur la même machine.

@@ -1,6 +1,6 @@
 import type { CourierFeeMode } from "../fees";
 import type { MismatchOutcome, MismatchReview, PaymentMismatch } from "../mismatch";
-import type { RefundView } from "../refunds";
+import type { RefundReview, RefundView } from "../refunds";
 import type {
   Area,
   CourierDue,
@@ -207,11 +207,13 @@ export interface DataLayer {
   /** Seconde personne : confirme la proposition (l'argent bouge à ce moment) ou la refuse. Son auteur peut la retirer, jamais la confirmer. */
   reviewPaymentMismatch(staffId: string, mismatchId: string, review: MismatchReview): Promise<PaymentMismatch>;
   /** Assistance : remboursements que le fournisseur n'a pas exécutés, et ceux réglés récemment après un incident. */
-  listRefundIssues(staffId: string): Promise<{ open: RefundView[]; closed: RefundView[] }>;
+  listRefundIssues(staffId: string): Promise<{ open: RefundView[]; closed: RefundView[]; reviewFromUsdMinor: number }>;
   /** Renvoie le remboursement au fournisseur maintenant. Le résultat (envoyé ou encore en échec) est dans `status`. */
   retryRefund(staffId: string, refundId: string): Promise<RefundView>;
-  /** Note un remboursement fait à la main chez le fournisseur : plus aucune relance. Ne verse rien. */
+  /** Note un remboursement fait à la main chez le fournisseur : plus aucune relance. Ne verse rien. À partir du seuil, enregistre seulement une proposition. */
   settleRefundManually(staffId: string, refundId: string, note: string): Promise<RefundView>;
+  /** Confirme (autre personne que l'auteur) ou refuse un remboursement manuel proposé. Après un refus, plus de relance automatique : l'argent est peut-être versé. */
+  reviewRefund(staffId: string, refundId: string, review: RefundReview): Promise<RefundView>;
   /** Tâche planifiée : envoie les remboursements en attente dont l'heure de relance est passée. */
   retryDueRefunds(o?: { at?: number }): Promise<{ sent: number; failed: number }>;
 

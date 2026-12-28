@@ -51,7 +51,7 @@ export default async function StaffMismatchesPage() {
                   {m.rejection && <span className="hint" style={{ overflowWrap: "anywhere" }}>{t("staff.mm2_rejected", { name: m.rejection.byName, note: m.rejection.note })}</span>}
                   {m.proposal ? (
                     <MismatchReviewForm
-                      id={m.id} outcome={m.proposal.outcome} mine={m.proposal.mine} noteMin={MISMATCH_NOTE_MIN} noteMax={MISMATCH_NOTE_MAX}
+                      id={m.id} path={`/staff/payment-mismatches/${m.id}/review`} confirmBody={{ outcome: m.proposal.outcome }} mine={m.proposal.mine} noteMin={MISMATCH_NOTE_MIN} noteMax={MISMATCH_NOTE_MAX}
                       label={t(`staff.mm_o_${m.proposal.outcome}`)} hint={t(`staff.mm_h_${m.proposal.outcome}`, { amount: expected(m) })} note={m.proposal.note}
                       by={t("staff.mm2_by", { name: m.proposal.byName, date: fmt.format(m.proposal.at) })}
                       texts={{

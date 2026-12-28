@@ -142,6 +142,9 @@ export default defineNamespace({
     rf_closed: "Réglés récemment",
     rf_done_manual: "Remboursé à la main",
     rf_done_sent: "Accepté par le fournisseur au bout de {n} envois",
+    rf_next_paused: "En pause : décision à confirmer",
+    rf_rule: "À partir de {amount}, un remboursement fait à la main doit être confirmé par une autre personne.",
+    rf_propose_body: "L'acheteur doit avoir reçu {amount}. Une autre personne devra le confirmer. Les relances s'arrêtent dès maintenant.",
   },
   en: {
     title: "Support",
@@ -280,6 +283,9 @@ export default defineNamespace({
     rf_closed: "Recently settled",
     rf_done_manual: "Refunded by hand",
     rf_done_sent: "Accepted by the provider after {n} attempts",
+    rf_next_paused: "Paused: decision to be confirmed",
+    rf_rule: "From {amount}, a refund made by hand must be confirmed by another person.",
+    rf_propose_body: "The buyer must have received {amount}. Another person will have to confirm it. Retries stop now.",
   },
   ln: {
     title: "Lisalisi",
@@ -412,5 +418,8 @@ export default defineNamespace({
     rf_closed: "Yaliyokamilika karibuni",
     rf_done_manual: "Imerejeshwa kwa mkono",
     rf_done_sent: "Imekubaliwa na mtoa huduma baada ya kutuma mara {n}",
+    rf_next_paused: "Imesimamishwa: uamuzi unasubiri kuthibitishwa",
+    rf_rule: "Kuanzia {amount}, marejesho yaliyofanywa kwa mkono lazima yathibitishwe na mtu mwingine.",
+    rf_propose_body: "Mnunuzi lazima awe amepokea {amount}. Mtu mwingine atahitajika kuthibitisha. Majaribio yanasimama sasa.",
   },
 });

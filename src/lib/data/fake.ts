@@ -29,7 +29,7 @@ import { CONDITIONS, validateListing, type ListingInput } from "../validation";
 import type { DataLayer } from "./types";
 import { cleanFollowValue, followKey, followLimitError, FOLLOW_MAX, FOR_YOU_MAX, priceSortKey, type FollowKind } from "../discovery";
 import { USD_CDF_RATE } from "../money";
-import { afterRefundFailure, REFUND_CLOSED_LIMIT, REFUND_PENDING_GRACE_MS, REFUND_SENDING_STALE_MS, refundBusy, refundSettled, sendRefund, type RefundView } from "../refunds";
+import { afterRefundFailure, REFUND_CLOSED_LIMIT, REFUND_PENDING_GRACE_MS, REFUND_SENDING_STALE_MS, checkRefundConfirm, refundBusy, refundNeedsSecond, refundSettled, sendRefund, type RefundView } from "../refunds";
 import { cleanLine } from "../text";
 import { allowedOutcomes, checkMismatchConfirm, checkMismatchDecision, checkMismatchNote, MISMATCH_CLOSED_LIMIT, needsSecondApproval, noProposal, proposalPending, type MismatchKind, type MismatchOutcome, type PaymentMismatch } from "../mismatch";
 import { seedAreas, seedCategories, seedItems, seedUsers } from "./seed";
@@ -513,19 +513,23 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
   // ---- fin agent A
 
   // ---- remboursements chez le fournisseur (mêmes règles que la couche PostgreSQL)
-  interface RefundRec extends Omit<RefundView, "orderId" | "itemTitle" | "memberName" | "method" | "providerRef" | "settledByName"> { pay: Payment; settledBy: string | null }
+  interface RefundRec extends Omit<RefundView, "orderId" | "itemTitle" | "memberName" | "method" | "providerRef" | "settledByName" | "needsSecond" | "proposal" | "rejection"> {
+    pay: Payment; settledBy: string | null;
+    proposal: { note: string; at: number; by: string } | null; rejection: { note: string; by: string } | null;
+  }
   const refundQueue = new Map<string, RefundRec>();
   function queueRefund(pay: Payment): RefundRec {
     const at = now();
     const r: RefundRec = {
       id: randomUUID(), pay, amountMinor: pay.amountMinor, currency: pay.currency, status: "pending", attempts: 0, failure: null, failureCode: null, uncertain: false,
-      createdAt: at, lastAttemptAt: null, nextAttemptAt: at + REFUND_PENDING_GRACE_MS, settledAt: null, settledBy: null, note: null,
+      createdAt: at, lastAttemptAt: null, nextAttemptAt: at + REFUND_PENDING_GRACE_MS, settledAt: null, settledBy: null, note: null, proposal: null, rejection: null,
     };
     refundQueue.set(r.id, r);
     return r;
   }
   const refundStale = (r: RefundRec, at: number) => r.status === "sending" && r.lastAttemptAt! <= at - REFUND_SENDING_STALE_MS;
   async function sendQueuedRefund(r: RefundRec, dueAt?: number): Promise<"sent" | "failed" | null> {
+    if (r.proposal) return null; // remboursement manuel à confirmer : relancer pourrait payer deux fois
     const at = now();
     const due = dueAt === undefined || (r.nextAttemptAt !== null && r.nextAttemptAt <= dueAt);
     if (!(((r.status === "pending" || r.status === "failed") && due) || refundStale(r, dueAt ?? at))) return null;
@@ -537,12 +541,16 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
     else Object.assign(r, { status: "failed", failure: res.failure, failureCode: res.code, ...afterRefundFailure(res.failure, attempt, provider.refundIdempotent, now()) });
     return res.ok ? "sent" : "failed";
   }
-  function refundView({ pay, settledBy, ...r }: RefundRec): RefundView {
+  function refundView({ pay, settledBy, proposal, rejection, ...r }: RefundRec, staffId: string): RefundView {
+    const nameOf = (id: string) => users.get(id)?.displayName ?? "";
     const order = orders.get(pay.orderId);
     return {
       ...r, failure: r.failure ?? (r.status === "sending" ? "interrupted" : null), uncertain: r.uncertain || r.status === "sending",
       orderId: pay.orderId, itemTitle: order ? orderTitle(order) : null, memberName: (order && users.get(order.buyerId)?.displayName) ?? "",
       method: pay.method, providerRef: pay.providerRef ?? null, settledByName: settledBy ? users.get(settledBy)?.displayName ?? null : null,
+      needsSecond: refundNeedsSecond(r.amountMinor, r.currency, FEES.mismatchReviewUsdMinor),
+      proposal: proposal && { note: proposal.note, at: proposal.at, byName: nameOf(proposal.by), mine: proposal.by === staffId },
+      rejection: rejection && { note: rejection.note, byName: nameOf(rejection.by) },
     };
   }
   function refundFor(staffId: string, id: string): RefundRec {
@@ -1342,22 +1350,39 @@ export function createFakeData(opts: FakeOptions = {}): FakeData {
       const all = [...refundQueue.values()];
       const at = now();
       return {
-        open: all.filter((r) => r.status === "failed" || (r.status === "pending" && r.createdAt <= at - REFUND_PENDING_GRACE_MS) || refundStale(r, at)).sort((a, b) => a.createdAt - b.createdAt).map(refundView),
-        closed: all.filter((r) => r.status === "manual" || (r.status === "sent" && r.attempts > 1)).sort((a, b) => b.settledAt! - a.settledAt!).slice(0, REFUND_CLOSED_LIMIT).map(refundView),
+        open: all.filter((r) => r.status === "failed" || (r.status === "pending" && r.createdAt <= at - REFUND_PENDING_GRACE_MS) || refundStale(r, at)).sort((a, b) => a.createdAt - b.createdAt).map((r) => refundView(r, staffId)),
+        closed: all.filter((r) => r.status === "manual" || (r.status === "sent" && r.attempts > 1)).sort((a, b) => b.settledAt! - a.settledAt!).slice(0, REFUND_CLOSED_LIMIT).map((r) => refundView(r, staffId)),
+        reviewFromUsdMinor: FEES.mismatchReviewUsdMinor,
       };
     },
     async retryRefund(staffId, refundId) {
       const r = refundFor(staffId, refundId);
-      if (!(await sendQueuedRefund(r))) throw r.status === "sent" || r.status === "manual" ? refundSettled() : refundBusy();
-      return refundView(r);
+      if (!(await sendQueuedRefund(r))) throw r.status === "sent" || r.status === "manual" ? refundSettled() : r.proposal ? proposalPending() : refundBusy();
+      return refundView(r, staffId);
     },
     async settleRefundManually(staffId, refundId, note) {
       const r = refundFor(staffId, refundId);
       const why = checkMismatchNote(note);
       if (r.status === "sent" || r.status === "manual") throw refundSettled();
       if (r.status === "sending" && !refundStale(r, now())) throw refundBusy();
-      Object.assign(r, { status: "manual", note: why, settledAt: now(), settledBy: staffId, nextAttemptAt: null });
-      return refundView(r);
+      if (refundNeedsSecond(r.amountMinor, r.currency, FEES.mismatchReviewUsdMinor)) {
+        if (r.proposal) throw proposalPending();
+        Object.assign(r, { proposal: { note: why, at: now(), by: staffId }, rejection: null });
+      } else Object.assign(r, { status: "manual", note: why, settledAt: now(), settledBy: staffId, nextAttemptAt: null });
+      return refundView(r, staffId);
+    },
+    async reviewRefund(staffId, refundId, review) {
+      const r = refundFor(staffId, refundId);
+      if (r.status === "sent" || r.status === "manual") throw refundSettled();
+      if (!r.proposal) throw noProposal();
+      if (review.action === "confirm") {
+        checkRefundConfirm(r.proposal, staffId, review.proposedAt);
+        Object.assign(r, { status: "manual", note: r.proposal.note, settledAt: now(), settledBy: staffId, nextAttemptAt: null });
+      } else {
+        Object.assign(r, { rejection: { note: checkMismatchNote(review.note), by: staffId }, proposal: null, uncertain: true, nextAttemptAt: null });
+        if (r.status !== "failed") Object.assign(r, { status: "failed", failure: r.status === "sending" ? "interrupted" : r.failure });
+      }
+      return refundView(r, staffId);
     },
     async retryDueRefunds(o) {
       const at = o?.at ?? now();

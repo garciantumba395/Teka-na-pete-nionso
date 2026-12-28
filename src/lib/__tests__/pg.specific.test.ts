@@ -338,6 +338,33 @@ suite("PostgreSQL : comportements propres à la base", () => {
     expect((await data.listRefundIssues(S("user-support-1"))).open).toMatchObject([{ failure: "refused", failureCode: "OTHER_PROVIDER" }]);
   });
 
+  it("double validation d'un remboursement manuel : décisions simultanées, contrainte de la base, seuil en francs et réglable", async () => {
+    const [support, admin] = [S("user-support-1"), S("user-admin-1")];
+    env.provider.refundMode = "refuse";
+    const o = await paid("0837000007");
+    await data.cancelOrder(o.order.id, o.seller.id);
+    const { id } = (await data.listRefundIssues(support)).open[0];
+    await env.pool.query(`update refunds set currency = 'CDF', amount_minor = 23497500`); // 234 975 FC = 99,99 $
+    expect((await data.listRefundIssues(support)).open[0].needsSecond).toBe(false);
+    await env.pool.query(`update refunds set amount_minor = 23500000`); // 235 000 FC = 100 $
+    expect((await data.listRefundIssues(support)).open[0].needsSecond).toBe(true);
+    env.provider.refundMode = "ok";
+    // proposition et relance en même temps : jamais les deux
+    const race = await Promise.allSettled([data.settleRefundManually(support, id, "Transfert n° 79"), data.retryRefund(admin, id)]);
+    expect(race.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    await env.pool.query(`update refunds set status = 'failed', settled_at = null, proposed_note = 'Transfert', proposed_at = $1, proposed_by = $2`, [new Date(env.now()), support]);
+    await expect(env.pool.query(`update refunds set status = 'manual', note = 'x', settled_at = now(), settled_by = $1`, [support])).rejects.toThrow(/refunds_two_people/);
+    const sent = env.refunds();
+    const res = await Promise.allSettled([
+      data.reviewRefund(admin, id, { action: "confirm", proposedAt: env.now() }), data.reviewRefund(admin, id, { action: "reject", note: "Pas trouvé" }), data.retryRefund(admin, id),
+    ]);
+    expect(res.slice(0, 2).filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    if (res[0].status === "fulfilled") expect(env.refunds()).toBe(sent); // confirmé : aucun envoi
+    await env.pool.query(`update refunds set status = 'failed', settled_at = null, settled_by = null, proposed_note = null, proposed_at = null, proposed_by = null`);
+    await env.pool.query(`update settings set value = '20000' where key = 'mismatch_review_usd_minor'`);
+    expect(await data.settleRefundManually(support, id, "Transfert n° 80")).toMatchObject({ status: "manual", needsSecond: false });
+  });
+
   it("migration 0019 : les échecs déjà journalisés sont repris, à vérifier avant toute relance", async () => {
     const o = await paid("0837000005");
     await data.cancelOrder(o.order.id, o.seller.id);
@@ -345,6 +372,7 @@ suite("PostgreSQL : comportements propres à la base", () => {
     await env.pool.query(`insert into audit_log (action, target_type, meta) values ('refund_failed', 'payment', $1), ('refund_failed', 'payment', $1)`, [JSON.stringify({ providerRef: pay.provider_ref, amountMinor: pay.amount_minor })]);
     await env.pool.query(`drop table refunds`);
     await env.pool.query(readFileSync(join(MIGRATIONS, "0019_refunds.sql"), "utf8"));
+    await env.pool.query(readFileSync(join(MIGRATIONS, "0020_refund_second_approval.sql"), "utf8"));
     expect((await data.listRefundIssues(S("user-support-1"))).open).toMatchObject([{ orderId: o.order.id, amountMinor: pay.amount_minor, uncertain: true, nextAttemptAt: null, attempts: 1 }]);
   });
 

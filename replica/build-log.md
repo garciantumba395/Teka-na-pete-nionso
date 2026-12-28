@@ -222,5 +222,14 @@ Même méthode que la tranche 3 : copies de travail isolées, un brief commun (`
 - **Relance automatique** (`retry_refunds`) après 5 min, 30 min, 2 h, 12 h et 24 h, puis l'assistance décide.
 - **Pas de double versement** : même clé à chaque envoi, réservation atomique avant l'appel. Sans garantie anti-doublon du fournisseur (`refundIdempotent = false`), un envoi sans réponse attend une vérification humaine.
 - **Écran `/staff/refunds`** (support, admin) : relancer, ou noter un remboursement fait à la main avec justification.
-- Limites : une seule personne suffit pour noter un remboursement manuel, quel que soit le montant ; l'acheteur n'est pas prévenu du retard ; un remboursement accepté puis annulé plus tard par le fournisseur n'est pas détecté (dépend de ses notifications).
+- Limites : l'acheteur n'est pas prévenu du retard ; un remboursement accepté puis annulé plus tard par le fournisseur n'est pas détecté (dépend de ses notifications).
 - Fournisseur factice : un numéro en `8099` paie, puis son remboursement est refusé deux fois avant d'être accepté.
+
+### Double validation des remboursements notés à la main (2026-12-28)
+
+- À partir de **100 $** (235 000 FC), une personne propose « remboursé à la main » et une **autre** le confirme. Même réglage que les retraits bloqués : `settings.mismatch_review_usd_minor`.
+- **Aucune relance pendant l'attente**, automatique ou manuelle : l'acheteur a peut-être déjà reçu l'argent.
+- Après un refus ou un retrait (motif obligatoire), la relance automatique ne reprend pas. L'écran demande de vérifier chez le fournisseur, puis une personne relance ou propose à nouveau.
+- L'auteur ne peut que retirer sa proposition. La confirmation porte sur la proposition affichée : si elle a changé entre-temps, elle est refusée.
+- **Migration 0020** : colonnes de proposition sur `refunds`, et contrainte de base qui interdit la même personne aux deux étapes. API : `POST /api/v1/staff/refunds/{id}/review`. Audit : `refund_manual_proposed`, `refund_manual`, `refund_manual_rejected`.
+- Limites : le seuil vaut par remboursement, pas en cumul ; personne n'est prévenu qu'une proposition attend, il faut ouvrir l'écran ; en dessous du seuil, une seule personne suffit.

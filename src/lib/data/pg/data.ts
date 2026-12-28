@@ -11,7 +11,7 @@ import {
   releaseEntries, type NewEntry,
 } from "../../ledger";
 import { USD_CDF_RATE } from "../../money";
-import { afterRefundFailure, REFUND_BATCH, REFUND_CLOSED_LIMIT, REFUND_PENDING_GRACE_MS, REFUND_SENDING_STALE_MS, refundBusy, refundSettled, sendRefund, type RefundView } from "../../refunds";
+import { afterRefundFailure, REFUND_BATCH, REFUND_CLOSED_LIMIT, REFUND_PENDING_GRACE_MS, REFUND_SENDING_STALE_MS, checkRefundConfirm, refundBusy, refundNeedsSecond, refundSettled, sendRefund, type RefundView } from "../../refunds";
 import { cleanFollowValue, followKey, followLimitError, FOLLOW_MAX, FOR_YOU_MAX, type Follows } from "../../discovery";
 import { cleanLine } from "../../text";
 import { allowedOutcomes, checkMismatchConfirm, checkMismatchDecision, checkMismatchNote, MISMATCH_CLOSED_LIMIT, needsSecondApproval, noProposal, proposalPending, type MismatchKind, type MismatchOutcome, type PaymentMismatch } from "../../mismatch";
@@ -38,13 +38,16 @@ import { checkListingText, publicRule } from "../../prohibited";
 import { createProhibitedLoader } from "./prohibited";
 import { createSettingsLoader } from "./settings";
 
-const REFUND_SQL = `select r.*, p.provider_ref, p.order_id, p.method, b.display_name as member_name, s.display_name as settled_name,
+const REFUND_SQL = `select r.*, p.provider_ref, p.order_id, p.method, b.display_name as member_name, s.display_name as settled_name, pr.display_name as proposed_name, rj.display_name as rejected_name,
     (select i.title from order_items oi join items i on i.id = oi.item_id where oi.order_id = p.order_id order by i.id limit 1) as item_title
-  from refunds r join payments p on p.id = r.payment_id left join orders o on o.id = p.order_id left join profiles b on b.id = o.buyer_id left join profiles s on s.id = r.settled_by`;
-const refundOf = (r: Row): RefundView => ({
+  from refunds r join payments p on p.id = r.payment_id left join orders o on o.id = p.order_id left join profiles b on b.id = o.buyer_id left join profiles s on s.id = r.settled_by left join profiles pr on pr.id = r.proposed_by left join profiles rj on rj.id = r.rejected_by`;
+const refundOf = (r: Row, staffId: string, limit: number): RefundView => ({
   id: r.id, orderId: r.order_id, itemTitle: r.item_title, memberName: r.member_name ?? "", method: r.method, providerRef: r.provider_ref, amountMinor: r.amount_minor, currency: r.currency,
   status: r.status, attempts: r.attempts, failure: r.failure ?? (r.status === "sending" ? "interrupted" : null), failureCode: r.failure_code, uncertain: r.uncertain || r.status === "sending", createdAt: r.created_at.getTime(),
   lastAttemptAt: r.claimed_at?.getTime() ?? null, nextAttemptAt: r.next_attempt_at?.getTime() ?? null, settledAt: r.settled_at?.getTime() ?? null, settledByName: r.settled_name, note: r.note,
+  needsSecond: refundNeedsSecond(r.amount_minor, r.currency, limit),
+  proposal: r.proposed_at ? { note: r.proposed_note, at: r.proposed_at.getTime(), byName: r.proposed_name ?? "", mine: r.proposed_by === staffId } : null,
+  rejection: r.rejected_note ? { note: r.rejected_note, byName: r.rejected_name ?? "" } : null,
 });
 
 export interface PgOptions {
@@ -1772,30 +1775,46 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
           [ts(now() - REFUND_PENDING_GRACE_MS), ts(now() - REFUND_SENDING_STALE_MS)]),
         pool.query(`${REFUND_SQL} where r.status = 'manual' or (r.status = 'sent' and r.attempts > 1) order by r.settled_at desc, r.id limit ${REFUND_CLOSED_LIMIT}`),
       ]);
-      return { open: open.rows.map(refundOf), closed: closed.rows.map(refundOf) };
+      const { mismatchReviewUsdMinor: limit } = await getFees();
+      const view = (r: Row) => refundOf(r, staffId, limit);
+      return { open: open.rows.map(view), closed: closed.rows.map(view), reviewFromUsdMinor: limit };
     },
     async retryRefund(staffId, refundId) {
       await requireRole(pool, staffId, ["support", "admin"]);
       if (!isUuid(refundId)) throw notFound("Remboursement");
       const done = await sendQueuedRefund(refundId);
-      const r = (await pool.query(`select status, payment_id, attempts from refunds where id = $1`, [refundId])).rows[0];
+      const r = (await pool.query(`select status, payment_id, attempts, proposed_at from refunds where id = $1`, [refundId])).rows[0];
       if (!r) throw notFound("Remboursement");
-      if (!done) throw r.status === "sent" || r.status === "manual" ? refundSettled() : refundBusy();
+      if (!done) throw r.status === "sent" || r.status === "manual" ? refundSettled() : r.proposed_at ? proposalPending() : refundBusy();
       await pool.query(`insert into audit_log (actor_id, action, target_type, target_id, meta) values ($1, 'refund_retried', 'payment', $2, $3)`, [staffId, r.payment_id, JSON.stringify({ refundId, result: done, attempts: r.attempts })]);
-      return refundViewOf(pool, refundId);
+      return refundOf((await pool.query(`${REFUND_SQL} where r.id = $1`, [refundId])).rows[0], staffId, (await getFees()).mismatchReviewUsdMinor);
     },
     async settleRefundManually(staffId, refundId, note) {
-      await requireRole(pool, staffId, ["support", "admin"]);
-      if (!isUuid(refundId)) throw notFound("Remboursement");
       const why = checkMismatchNote(note);
-      return withTx(pool, async (c) => {
-        const r = (await c.query(`select * from refunds where id = $1 for update`, [refundId])).rows[0];
-        if (!r) throw notFound("Remboursement");
-        if (r.status === "sent" || r.status === "manual") throw refundSettled();
+      return withOpenRefund(staffId, refundId, async (c, r, limit, audit) => {
         if (r.status === "sending" && r.claimed_at.getTime() > now() - REFUND_SENDING_STALE_MS) throw refundBusy();
-        await c.query(`update refunds set status = 'manual', note = $2, settled_at = $3, settled_by = $4, next_attempt_at = null where id = $1`, [refundId, why, ts(now()), staffId]);
-        await c.query(`insert into audit_log (actor_id, action, target_type, target_id, meta) values ($1, 'refund_manual', 'payment', $2, $3)`, [staffId, r.payment_id, JSON.stringify({ refundId, note: why, amountMinor: r.amount_minor, currency: r.currency })]);
-        return refundViewOf(c, refundId);
+        if (refundNeedsSecond(r.amount_minor, r.currency, limit)) {
+          if (r.proposed_at) throw proposalPending();
+          await c.query(`update refunds set proposed_note = $2, proposed_at = $3, proposed_by = $4, rejected_note = null, rejected_by = null where id = $1`, [refundId, why, ts(now()), staffId]);
+          return audit("refund_manual_proposed", { note: why });
+        }
+        await c.query(`update refunds set status = 'manual', note = $2, settled_at = $3, settled_by = $4, next_attempt_at = null, proposed_note = null, proposed_at = null, proposed_by = null where id = $1`, [refundId, why, ts(now()), staffId]);
+        return audit("refund_manual", { note: why });
+      });
+    },
+    async reviewRefund(staffId, refundId, review) {
+      return withOpenRefund(staffId, refundId, async (c, r, _limit, audit) => {
+        if (!r.proposed_at) throw noProposal();
+        if (review.action === "confirm") {
+          checkRefundConfirm({ at: r.proposed_at.getTime(), by: r.proposed_by }, staffId, review.proposedAt);
+          await c.query(`update refunds set status = 'manual', note = proposed_note, settled_at = $2, settled_by = $3, next_attempt_at = null where id = $1`, [refundId, ts(now()), staffId]);
+          return audit("refund_manual", { note: r.proposed_note, proposedBy: r.proposed_by });
+        }
+        const why = checkMismatchNote(review.note);
+        // Quelqu'un a déclaré l'acheteur remboursé : plus de relance automatique, une personne vérifie avant de renvoyer.
+        await c.query(`update refunds set failure = case when status = 'sending' then 'interrupted' else failure end, status = 'failed', uncertain = true, next_attempt_at = null,
+            proposed_note = null, proposed_at = null, proposed_by = null, rejected_note = $2, rejected_by = $3 where id = $1`, [refundId, why, staffId]);
+        return audit("refund_manual_rejected", { note: why, proposedBy: r.proposed_by });
       });
     },
     async retryDueRefunds(o) {
@@ -1803,7 +1822,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
       const stale = ts(at - REFUND_SENDING_STALE_MS);
       // Envoi interrompu chez un fournisseur sans garantie anti-doublon : une personne doit d'abord vérifier.
       if (!provider.refundIdempotent) await pool.query(`update refunds set status = 'failed', failure = 'interrupted', uncertain = true, next_attempt_at = null where status = 'sending' and claimed_at <= $1`, [stale]);
-      const ids = (await pool.query(`select id from refunds where (status in ('pending','failed') and next_attempt_at <= $1) or (status = 'sending' and claimed_at <= $2) order by created_at limit ${REFUND_BATCH}`, [ts(at), stale])).rows.map((r) => r.id as string);
+      const ids = (await pool.query(`select id from refunds where proposed_at is null and ((status in ('pending','failed') and next_attempt_at <= $1) or (status = 'sending' and claimed_at <= $2)) order by created_at limit ${REFUND_BATCH}`, [ts(at), stale])).rows.map((r) => r.id as string);
       const out = { sent: 0, failed: 0 };
       for (const id of ids) {
         const res = await sendQueuedRefund(id, at);
@@ -2614,7 +2633,7 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
     const r = (await pool.query(
       `update refunds r set status = 'sending', attempts = r.attempts + 1, claimed_at = $2, next_attempt_at = null
          from payments p
-        where r.id = $1 and p.id = r.payment_id
+        where r.id = $1 and p.id = r.payment_id and r.proposed_at is null -- remboursement manuel à confirmer : relancer pourrait payer deux fois
           and ((r.status in ('pending','failed') and ($4::timestamptz is null or r.next_attempt_at <= $4)) or (r.status = 'sending' and r.claimed_at <= $3))
         returning r.id, r.payment_id, r.amount_minor, r.currency, r.attempts, p.provider, p.provider_ref`,
       [id, ts(at), ts((dueAt ?? at) - REFUND_SENDING_STALE_MS), dueAt === undefined ? null : ts(dueAt)])).rows[0];
@@ -2640,8 +2659,19 @@ export function createPgData(pool: Pool, opts: PgOptions = {}): PgData {
     await sendQueuedRefund(id).catch((e) => console.error("[refund] envoi interrompu, repris par la tâche planifiée", (e as Error).message));
   }
 
-  async function refundViewOf(q: Queryable, id: string): Promise<RefundView> {
-    return refundOf((await q.query(`${REFUND_SQL} where r.id = $1`, [id])).rows[0]);
+  /** Verrouille un remboursement encore ouvert, exécute la décision de l'assistance et journalise dans la même transaction. */
+  async function withOpenRefund(staffId: string, id: string, run: (c: Client, r: Row, limit: number, audit: (action: string, meta: Row) => Promise<unknown>) => Promise<unknown>): Promise<RefundView> {
+    await requireRole(pool, staffId, ["support", "admin"]);
+    if (!isUuid(id)) throw notFound("Remboursement");
+    const { mismatchReviewUsdMinor: limit } = await getFees();
+    return withTx(pool, async (c) => {
+      const r = (await c.query(`select * from refunds where id = $1 for update`, [id])).rows[0];
+      if (!r) throw notFound("Remboursement");
+      if (r.status === "sent" || r.status === "manual") throw refundSettled();
+      await run(c, r, limit, (action, meta) => c.query(`insert into audit_log (actor_id, action, target_type, target_id, meta) values ($1, $2, 'payment', $3, $4)`,
+        [staffId, action, r.payment_id, JSON.stringify({ refundId: id, amountMinor: r.amount_minor, currency: r.currency, ...meta })]));
+      return refundOf((await c.query(`${REFUND_SQL} where r.id = $1`, [id])).rows[0], staffId, limit);
+    });
   }
 
   return api;

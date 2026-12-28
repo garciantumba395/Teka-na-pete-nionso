@@ -73,8 +73,8 @@ export function MismatchForm({ id, choices, texts, noteMin, noteMax }: { id: str
 export interface MismatchReviewTexts { title: string; mine: string; confirm: string; confirmTitle: string; yes: string; reject: string; reason: string; send: string; cancel: string; noteError: string }
 
 /** Décision proposée par une personne : une autre la confirme ou la refuse ; son auteur peut seulement la retirer. */
-export function MismatchReviewForm({ id, outcome, mine, label, hint, note: proposedNote, by, texts, noteMin, noteMax }: {
-  id: string; outcome: MismatchOutcome; mine: boolean; label: string; hint: string; note: string; by: string; texts: MismatchReviewTexts; noteMin: number; noteMax: number;
+export function MismatchReviewForm({ id, path, confirmBody, mine, label, hint, note: proposedNote, by, texts, noteMin, noteMax }: {
+  id: string; path: string; confirmBody: object; mine: boolean; label: string; hint: string; note: string; by: string; texts: MismatchReviewTexts; noteMin: number; noteMax: number;
 }) {
   const router = useRouter();
   const { t } = useI18n();
@@ -89,7 +89,7 @@ export function MismatchReviewForm({ id, outcome, mine, label, hint, note: propo
     setBusy(true);
     setError(null);
     try {
-      await api(`/staff/payment-mismatches/${id}/review`, { body });
+      await api(path, { body });
       router.refresh();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t("misc_n.error_unexpected"));
@@ -110,7 +110,7 @@ export function MismatchReviewForm({ id, outcome, mine, label, hint, note: propo
       <p style={{ margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{proposedNote}</p>
       <span className="hint">{by}</span>
       {mine && <span>{texts.mine}</span>}
-      {mode === "confirm" && <ConfirmAction id={`mr-${id}`} title={texts.confirmTitle} body={`${label}. ${hint}`} yes={texts.yes} busy={busy} error={error} onYes={() => send({ action: "confirm", outcome })} onNo={back} />}
+      {mode === "confirm" && <ConfirmAction id={`mr-${id}`} title={texts.confirmTitle} body={`${label}. ${hint}`} yes={texts.yes} busy={busy} error={error} onYes={() => send({ action: "confirm", ...confirmBody })} onNo={back} />}
       {mode === "reject" && (
         <form className="stack" onSubmit={reject} noValidate>
           <div className="field">

@@ -1,3 +1,4 @@
+import { toUsdMinor } from "./money";
 import type { PaymentProvider } from "./payments/provider";
 import { AppError, type Currency, type PaymentMethod } from "./types";
 
@@ -38,6 +39,22 @@ export interface RefundView {
   settledAt: number | null;
   settledByName: string | null;
   note: string | null;
+  /** Vrai si un remboursement noté à la main doit être confirmé par une seconde personne (à partir du seuil). */
+  needsSecond: boolean;
+  /** Remboursement manuel proposé, en attente de confirmation ou (réglé) confirmé. Suspend toute relance. */
+  proposal: { note: string; at: number; byName: string; mine: boolean } | null;
+  /** Dernière proposition refusée ou retirée. */
+  rejection: { note: string; byName: string } | null;
+}
+
+/** `proposedAt` : proposition lue à l'écran, pour ne jamais en confirmer une autre. */
+export type RefundReview = { action: "confirm"; proposedAt: number } | { action: "reject"; note: string };
+
+export const refundNeedsSecond = (amountMinor: number, currency: Currency, thresholdUsdMinor: number) => toUsdMinor(amountMinor, currency) >= thresholdUsdMinor;
+
+export function checkRefundConfirm(p: { at: number; by: string | null }, staffId: string, seenAt: number): void {
+  if (p.by === staffId) throw new AppError("SECOND_PERSON_REQUIRED", "Une autre personne de l'assistance doit confirmer cette décision.", 409);
+  if (p.at !== seenAt) throw new AppError("INVALID_STATE", "La proposition a changé. Recharge la page.", 409);
 }
 
 export type RefundResult = { ok: true } | { ok: false; failure: RefundFailure; code: string | null };
